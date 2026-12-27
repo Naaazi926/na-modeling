@@ -1,0 +1,41 @@
+{
+  "_comment": "Na建模 template: view capture config for nm_view.py. work_dir = same ASCII work_dir as model.json. Open the built 3dm with: nm_run.py --script nm_view.py --config views.json --open <work_dir>/model_out.3dm",
+  "work_dir": "C:/nm_work/demo",
+  "views": [
+    {
+      "name": "front_ortho",
+      "display_mode": "Shaded",
+      "projection": "perspective",
+      "camera": [0.0, -1100.0, 60.0],
+      "target": [0.0, 0.0, 60.0],
+      "lens": 300.0,
+      "width": 800,
+      "height": 1200,
+      "settle": 0.8,
+      "fit": { "height_px": 920 }
+    },
+    {
+      "name": "hero_persp",
+      "display_mode": "Rendered",
+      "projection": "perspective",
+      "camera": [-70.0, -460.0, 185.0],
+      "target": [0.0, 0.0, 60.0],
+      "lens": 85.0,
+      "width": 900,
+      "height": 1300,
+      "settle": 1.2,
+      "fit": { "height_px": 900, "probe_mode": "Shaded" }
+    },
+    {
+      "name": "knob_closeup",
+      "display_mode": "Rendered",
+      "projection": "perspective",
+      "camera": [-30.0, -170.0, 32.0],
+      "target": [0.0, -34.0, 10.0],
+      "lens": 85.0,
+      "width": 1000,
+      "height": 1000,
+      "settle": 1.2
+    }
+  ]
+}

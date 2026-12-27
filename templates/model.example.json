@@ -1,0 +1,176 @@
+{
+  "_comment": "Na建模 template: parametric feature tree. Units mm, Z up, front = -Y. Keys starting with _ are comments. All numbers may be expressions over earlier params + math functions. Copy to model.json, edit, run nm_model.py with nm_run.py.",
+  "work_dir": "C:/nm_work/demo",
+  "out_3dm": "model_out.3dm",
+  "export_glb": true,
+  "glb_name": "model.glb",
+  "tolerance": 0.01,
+  "params": {
+    "R": 36.0,
+    "H": 121.0,
+    "z_seam": 66.0,
+    "r_b": 14.0,
+    "r_flat": "R - r_b",
+    "Hd": 20.0,
+    "z_cap_base": "H - Hd",
+    "c_dome": 0.4,
+    "c_metal": 0.4,
+    "r_bore": 5.0,
+    "z_bore_bottom": 113.0,
+    "r_lip": 0.8,
+    "z_lip_c": 118.4,
+    "z_lip_top": "z_lip_c + r_lip",
+    "r_dimp_in": "r_bore + r_lip",
+    "t_shoulder": 60.0,
+    "r_shoulder_out": "R * cos(radians(t_shoulder))",
+    "z_shoulder_out": "z_cap_base + Hd * sin(radians(t_shoulder))",
+    "knob_z": 10.0,
+    "r_pocket": 7.2,
+    "pocket_depth": 2.5,
+    "knob_cphi": "(r_b - knob_z) / r_b",
+    "knob_sphi": "sqrt(1 - knob_cphi**2)",
+    "knob_r": "r_flat + r_b * knob_sphi",
+    "r_dial": 6.2,
+    "t_back": -2.5,
+    "t_front": 2.8,
+    "r_rim": 0.3,
+    "knurl_t0": 1.0,
+    "knurl_t1": 2.9,
+    "knurl_rout": 6.8,
+    "knurl_rroot": 6.55,
+    "knurl_rin": 6.1,
+    "flutes": 40,
+    "ind_r0": 3.0,
+    "ind_r1": 5.2,
+    "ind_w": 0.7,
+    "ind_t0": "t_front - 0.02",
+    "ind_t1": "t_front + 0.10"
+  },
+  "layers": [
+    { "name": "01 Cap", "hex": "#EBE3D3" },
+    { "name": "02 Body", "hex": "#B9BCC0" },
+    { "name": "03 Knob", "hex": "#C2C6CA" },
+    { "name": "04 Details", "hex": "#F5F5F2" }
+  ],
+  "materials": {
+    "M-01": { "name": "M-01 Cap Cream", "hex": "#E9E2D2", "roughness": 0.56, "metallic": 0.0 },
+    "M-02": { "name": "M-02 Body Metal", "hex": "#B9BDC1", "roughness": 0.34, "metallic": 0.9 },
+    "M-03": { "name": "M-03 Dial Metal", "hex": "#C2C6CA", "roughness": 0.26, "metallic": 1.0 },
+    "M-04": { "name": "M-04 White Mark", "hex": "#F5F5F2", "roughness": 0.5, "metallic": 0.0 }
+  },
+  "features": [
+    {
+      "type": "revolve",
+      "name": "Cap_Dome",
+      "layer": "01 Cap",
+      "material": "M-01",
+      "_note": "Cap: bore -> lip arc -> shoulder interp -> ellipse -> straight wall -> lower chamfer -> close on axis",
+      "profile": {
+        "start": [0.0, "z_bore_bottom"],
+        "segments": [
+          { "type": "line", "to": ["r_bore", "z_bore_bottom"] },
+          { "type": "line", "to": ["r_bore", "z_lip_c"] },
+          { "type": "arc", "to": ["r_dimp_in", "z_lip_top"], "bulge": 0.41421356 },
+          { "type": "interp", "pts": [[7.0, 119.05], [8.6, 118.78], [10.4, 118.45], [12.4, 118.02], [14.6, 117.62], ["r_shoulder_out", "z_shoulder_out"]] },
+          { "type": "ellipse", "center": [0.0, "z_cap_base"], "radii": ["R", "Hd"], "t0": "t_shoulder", "t1": 0.0, "n": 24 },
+          { "type": "line", "to": ["R", "z_seam + c_dome"] },
+          { "type": "line", "to": ["R - c_dome", "z_seam"] },
+          { "type": "line", "to": [0.0, "z_seam"] },
+          { "type": "line", "to": [0.0, "z_bore_bottom"] }
+        ]
+      }
+    },
+    {
+      "type": "revolve",
+      "name": "Body_Shell",
+      "layer": "02 Body",
+      "material": "M-02",
+      "_note": "Body: flat bottom -> big fillet r_b (bulge -0.4142) -> wall -> top chamfer -> close",
+      "profile": {
+        "start": [0.0, 0.0],
+        "segments": [
+          { "type": "line", "to": ["r_flat", 0.0] },
+          { "type": "arc", "to": ["R", "r_b"], "bulge": -0.41421356 },
+          { "type": "line", "to": ["R", "z_seam - c_metal"] },
+          { "type": "line", "to": ["R - c_metal", "z_seam"] },
+          { "type": "line", "to": [0.0, "z_seam"] },
+          { "type": "line", "to": [0.0, 0.0] }
+        ]
+      }
+    },
+    {
+      "type": "boolean_cut",
+      "target": "Body_Shell",
+      "_note": "Knob seat: cylinder along the knob normal (surface normal of the bottom fillet at knob_z)",
+      "cutters": [
+        {
+          "shape": "cylinder",
+          "origin": [0.0, "-(knob_r + 0.6 * knob_sphi)", "knob_z - 0.6 * knob_cphi"],
+          "axis": [0.0, "knob_sphi", "knob_cphi"],
+          "radius": "r_pocket",
+          "height": "pocket_depth + 0.6"
+        }
+      ]
+    },
+    {
+      "type": "revolve",
+      "name": "Knob_Dial",
+      "layer": "03 Knob",
+      "material": "M-03",
+      "_note": "Knob face: local frame origin on surface, local Z = outward knob normal (0,-sphi,-cphi)",
+      "frame": {
+        "origin": [0.0, "-knob_r", "knob_z"],
+        "z": [0.0, "-knob_sphi", "-knob_cphi"]
+      },
+      "profile": {
+        "start": [0.0, "t_back"],
+        "segments": [
+          { "type": "line", "to": ["r_dial", "t_back"] },
+          { "type": "line", "to": ["r_dial", "t_front - r_rim"] },
+          { "type": "arc", "to": ["r_dial - r_rim", "t_front"], "bulge": -0.41421356 },
+          { "type": "line", "to": [0.0, "t_front"] },
+          { "type": "line", "to": [0.0, "t_back"] }
+        ]
+      }
+    },
+    {
+      "type": "knurl_ring",
+      "name": "Knob_Knurl",
+      "layer": "03 Knob",
+      "material": "M-02",
+      "_note": "Straight-knurled bezel ring (closed quad mesh) around the dial rim",
+      "origin": [0.0, "-knob_r", "knob_z"],
+      "axis": [0.0, "-knob_sphi", "-knob_cphi"],
+      "t0": "knurl_t0",
+      "t1": "knurl_t1",
+      "r_out": "knurl_rout",
+      "r_root": "knurl_rroot",
+      "r_inner": "knurl_rin",
+      "flutes": "flutes",
+      "land_frac": 0.42,
+      "ramp_frac": 0.17,
+      "end_chamfer": 0.07
+    },
+    {
+      "type": "dial_mark",
+      "name": "Knob_Indicator",
+      "layer": "04 Details",
+      "material": "M-04",
+      "_note": "12 o'clock indicator bar (oriented box on the dial face)",
+      "origin": [0.0, "-knob_r", "knob_z"],
+      "axis": [0.0, "-knob_sphi", "-knob_cphi"],
+      "r0": "ind_r0",
+      "r1": "ind_r1",
+      "angle_deg": 0.0,
+      "width": "ind_w",
+      "t0": "ind_t0",
+      "t1": "ind_t1"
+    }
+  ],
+  "expected": {
+    "objects": ["Cap_Dome", "Body_Shell", "Knob_Dial", "Knob_Knurl", "Knob_Indicator"],
+    "bbox_min": [-36.1, -40.4, -0.05],
+    "bbox_max": [36.1, 36.1, 119.3],
+    "bbox_tol": 0.4
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "_comment": "Na建模 template: sketch vs model silhouette comparison for nm_compare.py (pure python + numpy, no PIL). out_dir gets overlay_front.png, side_by_side.png, compare_report.json.",
+  "out_dir": "C:/nm_work/demo/compare",
+  "zoom": 2,
+  "sketch": {
+    "path": "C:/nm_work/demo/input/sketch.png",
+    "crop": [712, 195, 976, 662],
+    "x_range": [718, 972],
+    "thr": 140,
+    "known_width_mm": 84.0
+  },
+  "model": {
+    "front": "C:/nm_work/demo/work/front_ortho.png",
+    "bg_tol": 24,
+    "height_mm": 164.0,
+    "width_mm": 84.0,
+    "params_json": "C:/nm_work/demo/scripts/model.json"
+  },
+  "extras": [
+    {
+      "name": "reference_render",
+      "path": "C:/nm_work/demo/input/reference_render.png",
+      "crop": [702, 178, 986, 682],
+      "sil_height_px": 432
+    }
+  ]
+}

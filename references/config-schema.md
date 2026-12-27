@@ -1,0 +1,203 @@
+# 配置字段说明（config schema）
+
+所有 JSON 均为 UTF-8（带不带 BOM 都可，Rhino 侧脚本用 `utf-8-sig`/`codecs` 读取；建议无 BOM）。路径用正斜杠 `/`。以 `_` 开头的键是注释，不参与计算。**`work_dir` / `out_dir` 必须是纯 ASCII 路径**。
+
+---
+
+## 1. `model.json` — 参数化特征树（`nm_model.py`）
+
+### 顶层
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `work_dir` | string | — | ASCII 工作目录（必填）；写 `model_out.3dm`、`model.glb`、`model_report.json`、`nm_model_log.txt`、`nm_model_done.txt` |
+| `out_3dm` | string | `model_out.3dm` | 输出 3dm 文件名（位于 `work_dir`） |
+| `export_glb` | bool | `true` | 是否导出 GLB |
+| `glb_name` | string | `model.glb` | GLB 文件名（位于 `work_dir`） |
+| `tolerance` | float | `0.01` | 建模/合并/布尔容差（mm） |
+| `params` | object | — | 有序「参数名 → 数字或表达式字符串」；表达式可用前序参数 + `sqrt sin cos tan asin acos atan atan2 radians degrees pi abs min max pow round` |
+| `layers` | array | — | `[{"name": "01 Body Cream", "hex": "#EBE3D3"}, …]` 图层（= 渲染分区）；对象所在图层的颜色即对象显示色 |
+| `materials` | object | — | `{"M-01": {"name": "M-01 Cream Matte", "hex": "#E9E2D2", "roughness": 0.56, "metallic": 0.0}, …}`；生成同名 RenderMaterial 并挂到对象；**`M-0x` 命名可直接被 Na渲染 的 `look.json` 按 key 对应** |
+| `features` | array | — | 特征列表，按顺序执行（见下） |
+| `expected` | object | — | 自检断言：`objects`（对象名清单）、`bbox_min`、`bbox_max`、`bbox_tol`（默认 0.5 mm）；不满足写入 `problems` 并使 `ok=false` |
+
+### 特征类型
+
+#### 1.1 `revolve` — 平面轮廓绕轴旋转成闭合实体
+
+```json
+{ "type": "revolve", "name": "Dome_Cream", "layer": "01 Body Cream", "material": "M-01",
+  "frame": { "origin": [0, "-knob_r", "knob_z"], "z": [0, "-knob_sphi", "-knob_cphi"] },
+  "profile": { "start": [0.0, "z_bore_bottom"], "segments": [ … ] } }
+```
+
+- 轮廓在 **XZ 平面（y=0）** 定义，坐标 `[r, z]`，每个数字都可写表达式；先绕**世界 Z 轴**旋转，`frame` 存在时再把实体刚体变换到局部坐标系
+  （`origin`：局部原点世界坐标；`z`：局部 +Z 的世界方向向量，不必归一化）。`frame` 省略 = 世界 Z 轴、原点 (0,0,0)。
+- 轮廓必须**闭合**（首尾相接；起点与末段终点重合或容差内可 `MakeClosed`）。贴在 r=0 轴上的边旋转后自动收口。
+- `segments[]`（依次连接，每段起点 = 上段终点）：
+
+| `type` | 字段 | 说明 |
+| --- | --- | --- |
+| `line` | `to: [r,z]` | 直线 |
+| `arc` | `to: [r,z]`, `bulge` | 圆弧。`bulge = tan(θ/4)`，θ 为包含角（正 = 沿 r→z 逆时针凸）；半圆 1.0，90° 圆角 `±0.41421356` |
+| `interp` | `pts: [[r,z], …]`（可不含起点），`degree`(默认 3) | 通过点列表的三次 NURBS（`NurbsCurve.Create(False, degree, pts)`）；用于肩部/自由过渡 |
+| `ellipse` | `center: [r0,z0]`, `radii: [a,b]`, `t0`, `t1`（度）, `n`(默认 24) | 从当前点沿椭圆 `r=r0+a·cos t, z=z0+b·sin t` 采样 `t0→t1` 共 n 段，再以三次 NURBS 穿过采样点（平滑无折面）。当前点须在椭圆上 |
+
+> 典型用法：`start` 在轴线上 → … → 最后一段 `line` 回到 `start`；圆弧方向不对时翻 `bulge` 符号；椭圆方向随 `t0/t1` 增减。
+
+#### 1.2 `boolean_cut` — 圆柱布尔差（在曲面上开孔/开座）
+
+```json
+{ "type": "boolean_cut", "target": "Body_Aluminum", "cutters": [
+  { "shape": "cylinder", "origin": [0, "-(knob_r + 0.6*knob_sphi)", "knob_z - 0.6*knob_cphi"],
+    "axis": [0, "knob_sphi", "knob_cphi"], "radius": "r_pocket", "height": "pocket_depth + 0.6" } ] }
+```
+
+- `target`：已有 brep 对象名（必须已由前面的 `revolve`/`dial_mark` 生成）；结果替换该对象几何，名称/图层/材质不变。
+- 圆柱：`origin` 底面中心，沿 `axis` 方向延伸 `height`，半径 `radius`。**起点放在目标表面之外 0.5–1 mm、高度 = 外伸量 + 切入深度**，可避免共面布尔失败。
+- 仅支持 `shape: "cylinder"`；布尔失败会抛错（`boolean_cut failed`）。
+
+#### 1.3 `knurl_ring` — 直纹滚花圈（闭合四边形网格环）
+
+```json
+{ "type": "knurl_ring", "name": "Knob_Knurl", "layer": "03 Knob", "material": "M-02",
+  "origin": [0, "-knob_r", "knob_z"], "axis": [0, "-knob_sphi", "-knob_cphi"],
+  "t0": "knurl_t0", "t1": "knurl_t1", "r_out": "knurl_rout", "r_root": "knurl_rroot", "r_inner": "knurl_rin",
+  "flutes": "flutes", "land_frac": 0.42, "ramp_frac": 0.17, "end_chamfer": 0.07 }
+```
+
+- `origin`/`axis`：环中心线与轴向（同旋钮法线）；`t0..t1` 为沿轴向的起止位置（相对 origin）。
+- 每齿 4 个角度采样点：齿顶平台 `land_frac`（占齿距比例）、斜坡 `ramp_frac`、齿根；半径在 `r_out`（齿顶）与 `r_root`（齿根）间变化；内壁半径 `r_inner`。
+- 闭合环：外壁 + 顶/底环面 + 内壁；`end_chamfer` 在两端外缘做 0.09 宽的倒角。网格 `IsClosed=true`，体积用有符号体积校验（应 >0 且合理）。
+- 齿数 `flutes` 整数（表达式可）。要「竖纹」→ 轴 = 旋钮法线；要「端面径向纹」不适用（另建特征）。
+
+#### 1.4 `dial_mark` — 刻度/指示条（定向薄盒）
+
+```json
+{ "type": "dial_mark", "name": "Knob_Indicator", "layer": "04 Details", "material": "M-04",
+  "origin": [0, "-knob_r", "knob_z"], "axis": [0, "-knob_sphi", "-knob_cphi"],
+  "r0": "ind_r0", "r1": "ind_r1", "angle_deg": 0.0, "width": "ind_w", "t0": "ind_t0", "t1": "ind_t1" }
+```
+
+- 在垂直于 `axis` 的「表盘」上：`angle_deg = 0` 指向世界 +Z 在表盘面上的投影（12 点位），**顺时针为正**；`r0→r1` 沿该方向；`width` 为横向宽度；`t0→t1` 沿 `axis`（相对 `origin`）的起止。
+- 生成闭合 6 面 brep。`t0` 取 `t_front - 0.02` 让标记略微嵌入盘面避免浮空。
+
+#### 1.5 `note` / `comment`
+
+`{"type": "note", "text": "…"}`：仅写日志，不产生几何。
+
+### 输出 `model_report.json`
+
+`{ ok, script, time, config, params{…求值后全部参数}, objects:[{name, kind(brep|mesh), layer, material, material_name, closed, faces, volume_mm3, bbox_min, bbox_max}], bbox_min, bbox_max, problems[], out_3dm, out_3dm_bytes, glb{ok,path,bytes,seconds} }`
+
+`problems` 非空即 `ok=false`。`nm_run.py` 退出码 0/1；`nm_model_done.txt` = `OK` 或 `ERR`。
+
+---
+
+## 2. `views.json` — 视图采集（`nm_view.py`，需先打开模型 3dm）
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `work_dir` | string | — | 与 `model.json` 相同的 ASCII 工作目录（必填） |
+| `views[]` | array | — | 每个视图一项，见下 |
+
+### `views[]`
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `name` | string | — | 输出文件名 `<work_dir>/<name>.png`（必填） |
+| `display_mode` | string | `Shaded` | `Shaded` / `Rendered` / `Ghosted` / `Wireframe` / `Arctic` …（Rhino 显示模式英文名） |
+| `projection` | string | `perspective` | `perspective`（推荐；类正交靠长焦+远机位）或 `parallel` |
+| `camera` | [x,y,z] | — | 相机位置（mm） |
+| `target` | [x,y,z] | — | 相机目标点（mm） |
+| `lens` | float | — | 焦距（mm，透视时生效；85 近景 / 300–340 类正交） |
+| `width`, `height` | int | 1200 / 1200 | 输出像素尺寸（最终成图） |
+| `settle` | float | 0.8 | 重绘后等待秒数（Rendered 建议 1.2） |
+| `fit` | object | — | 自动取景（仅透视）：`height_px` 目标轮廓高（px）、`width_px` 目标轮廓宽（px）取更紧者；`probe_mode`（默认 `Shaded`）；`tol`（默认 24） |
+| `out` | string | — | 可选：出图后复制到该路径（支持中文路径） |
+
+- `fit` 流程：切 `probe_mode` → 用**成图同分辨率**探针截图 → 量轮廓 bbox → `k = 目标占比/实测占比` → 相机沿视线方向移动到 `target + (cam−target)·k`，最多 3 轮，`|k−1|<0.008` 停 → 切 `display_mode` 正式截图。日志里每轮一行 `fit probe i: frac_h=… frac_w=… k=…`。
+- 探针依赖「背景 = 角落像素」假设，请用 `Shaded` 探针；Rendered 模式常带渐变/地面阴影，不宜做探针。
+- 输出 `views_report.json`：`{ok, views:[{name, work_png, ok, bytes, camera_fit?, copied_to?, error?}], …}`。
+
+---
+
+## 3. `compare.json` — 草图 vs 模型轮廓比对（`nm_compare.py`）
+
+```json
+{ "out_dir": "C:/nm_work/demo/compare", "zoom": 2,
+  "sketch": { "path": "…/sketch.png", "crop": [712,195,976,662], "x_range": [718,972], "thr": 140, "known_width_mm": 84.0 },
+  "model":  { "front": "…/work/front_ortho.png", "bg_tol": 24, "height_mm": 164.0, "width_mm": 84.0, "params_json": "…/scripts/model.json" },
+  "extras": [ { "name": "reference_render", "path": "…/reference_render.png", "crop": [702,178,986,682], "sil_height_px": 432 } ] }
+```
+
+### 顶层
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `out_dir` | string | — | 输出目录（ASCII，必填） |
+| `zoom` | int | 2 | `overlay_front.png` 放大倍数（草图裁剪块放大的倍数） |
+| `draw_knob_fit` | bool | `true` | 叠加图上是否画草图旋钮拟合圆（紫红） |
+| `sketch` / `model` / `extras` | object / array | — | 见下 |
+
+### `sketch`
+
+| 字段 | 说明 |
+| --- | --- |
+| `path` | 原草图 PNG（整张 sheet） |
+| `crop` | `[x0,y0,x1,y1]` 原图像素裁剪（该产品列的窗口，用于叠加/并排/旋钮拟合） |
+| `x_range` | 可选 `[xa,xb]`：轮廓测量只统计该 x 区间内的墨线（屏蔽相邻列）；其中点还作为「中轴虚线」剔除带中心 |
+| `thr` | 墨线亮度阈值（默认 140，`lum = mean(R,G,B) < thr`） |
+| `known_width_mm` | 锚定宽度（默认 84.0）；`mm_per_px = known_width_mm / 轮廓宽_px` |
+
+### `model`
+
+| 字段 | 说明 |
+| --- | --- |
+| `front` | 模型正视截图（来自 `views.json` 的正视图，`Shaded`，纯色背景） |
+| `bg_tol` | 背景判定阈值（|RGB−背景| 三通道绝对差之和 > bg_tol，默认 24；背景取左上角像素） |
+| `width_mm` / `height_mm` | 模型真实宽/高（用于**分轴**标定 px→mm：`s_mx = W_px/width_mm`，`s_my = H_px/height_mm`） |
+| `params_json` | 可选：`model.json` 路径，读入并求值 `params`，用于报告中列出模型参数、与草图对比接缝/旋钮 |
+
+### `extras[]`（可选附加对照面板，如参考渲染图）
+
+| 字段 | 说明 |
+| --- | --- |
+| `path` | 图片路径 |
+| `crop` | `[x0,y0,x1,y1]` 可选裁剪 |
+| `sil_height_px` | 该图内主体轮廓高度 px → 并排时缩放到与模型等高 |
+| `height_px` | 或直接指定输出高度 px |
+
+### 输出（`out_dir`）
+
+- `overlay_front.png`：草图裁剪 × zoom，叠加模型轮廓（蓝半透明填充 + 深蓝描边）+ 草图旋钮拟合圆（紫红）
+- `side_by_side.png`：等高并排 草图 | 模型正视 | extras…
+- `compare_report.json`：
+  - `sketch`: `silhouette_px{left,right,top,bottom,width,height,cx}`, `mm_per_px`, `height_mm`, `aspect_H_over_W`, `seam{rows_orig_y,y,z_mm_from_bottom,row_min_lum,baseline_lum}`, `knob_circle_fit{center_px,radius_px,diameter_px,perimeter_mean_lum,diameter_mm,center_z_mm,center_dx_from_axis_mm}`
+  - `model`: `silhouette_px{…}`, `px_per_mm_x`, `px_per_mm_y`, `aspect_measured`, `params{…}`, `knob{center_z_mm,outer_diameter_mm,face_diameter_mm,pocket_diameter_mm,seam_z_mm,dome_height_mm,bore_diameter_mm}`
+  - `checks`: `width_profile{rmse_mm, mean_abs_mm, max_abs_mm, max_abs_at_z_mm, rmse_pct_of_R, …}`, `aspect_H_over_W_sketch`, `aspect_H_over_W_model_params`, `aspect_rel_diff_pct`, `knob_sketch_vs_model{…}`, `seam_delta_mm`, `iou_silhouette`, `model_outside_sketch_px`, `sketch_outside_model_px`
+  - `map`: 叠加映射参数（`ppc_x/ppc_y`, `sketch_px_per_mm`, `model_px_per_mm_x/y`, `axis_x_sketch`, `bottom_y_sketch`）
+- 依赖：Python 3 + numpy（**不需要 PIL**；PNG 编解码内置）。
+
+---
+
+## 4. `board.json` — 一页式对比板（`make_board.ps1`，可选）
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/make_board.ps1 -ConfigPath scripts/board.json -OutPath "D:/deliver/对比板.png"
+```
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `width`, `height` | 2400 / 1330 | 画布像素；四卡 + 五指标卡的版式按 2400×1330 调好 |
+| `bg`, `font` | `#EDF0F4` / `Microsoft YaHei` | 背景色、字体（缺字体时回退，可能影响中文显示） |
+| `title`, `subtitle` | — | 页眉左标题 / 右副标题（字符串） |
+| `margin`, `gap` | 76 / 18 | 卡片区外边距与卡片间距（四卡与指标卡自动等分宽度） |
+| `card_y`, `card_h`, `img_h` | 98 / 1004 / 928 | 卡片区起点/高度、图片统一显示高度（按 `src` 宽高比缩放居中） |
+| `cards[]` | — | `{ "path": "…png", "src": [x, y, w, h], "caption": "…", "caption2": "…" }`；`src` 为源图像素裁剪框；推荐 草图 / 模型正视图 / 参考渲染 / 轮廓叠加 四张 |
+| `metric_y`, `metric_h` | 1122 / 148 | 指标卡区；`metrics[]` 每张 `{ "value": "IoU 0.991", "label": "…", "note": "…", "color": "#0B63CE" }` |
+| `footer` | — | 脚注（建议写明 `[作者决定]` 锚点与未建模项、文档位置） |
+
+- 路径全部用绝对路径（正斜杠或双反斜杠）；`OutPath` 可含中文（脚本先存 ASCII 临时文件再移动）。
+- 版式：每张卡片 = 白色圆角面板 + 自动适配图片 + 两行居中说明；指标卡 = 左侧色条 + value/label/note。
+- 没有参考渲染图时删掉对应卡片（脚本按 `cards` 数量自动等分宽度），保持 3 张即可。

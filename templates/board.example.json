@@ -1,0 +1,48 @@
+{
+  "_comment": "Na建模 template: one-page comparison board for make_board.ps1. All panels are [src_x, src_y, src_w, src_h] crops in pixels of the source image; the script fits each crop to img_h height. Output path is passed via -OutPath (may contain Chinese). Save this file as UTF-8 (no BOM ok).",
+  "width": 2400,
+  "height": 1330,
+  "bg": "#EDF0F4",
+  "font": "Microsoft YaHei",
+  "title": "Na建模 · Case-01 胶囊加湿器：读图 → 参数化建模 → 轮廓校核",
+  "subtitle": "三源对照：手绘草图 / Rhino 模型正视图 / 参考渲染    ·    单位 mm，Z 向上，正面 = −Y",
+  "card_y": 98,
+  "card_h": 1004,
+  "img_h": 928,
+  "cards": [
+    {
+      "path": "C:/nm_work/demo/input/sketch.png",
+      "src": [712, 195, 264, 467],
+      "caption": "① 手绘草图（宽 221 px ≡ 84 mm）",
+      "caption2": "像素比例 0.380 mm/px · 轮廓 733–953 × 211–639"
+    },
+    {
+      "path": "C:/nm_work/demo/work/front_ortho.png",
+      "src": [117, 100, 666, 1204],
+      "caption": "② Rhino 参数化模型 · 正视图（Shaded）",
+      "caption2": "5 个对象 · 旋转体 + 布尔切孔 + 滚花环 + 指示条"
+    },
+    {
+      "path": "C:/nm_work/demo/input/reference_render.png",
+      "src": [706, 196, 274, 472],
+      "caption": "③ 参考渲染图（设计目标）",
+      "caption2": "AI 渲染参考 · 旋钮位置略高、无刻度弧"
+    },
+    {
+      "path": "C:/nm_work/demo/compare/overlay_front.png",
+      "src": [0, 0, 528, 934],
+      "caption": "④ 轮廓叠加：蓝 = 模型，紫红 = 草图旋钮拟合",
+      "caption2": "IoU 0.991 · 半宽曲线 RMSE 0.37 mm（0.88%·R）"
+    }
+  ],
+  "metric_y": 1122,
+  "metric_h": 148,
+  "metrics": [
+    { "value": "IoU 0.991", "label": "整体轮廓重合度（±1 px）", "note": "模型外溢 569 px · 草图缺口 250 px", "color": "#0B63CE" },
+    { "value": "H/W 1.952", "label": "高宽比 · 模型（草图 1.941）", "note": "相对偏差 +0.59%；草图 H≈163.1 mm", "color": "#0B63CE" },
+    { "value": "RMSE 0.37 mm", "label": "半宽曲线误差（0.88%·R）", "note": "均值 0.22 · 最大 3.03 mm（顶部 z≈162）", "color": "#0F8A5F" },
+    { "value": "D 18.0 / 17.6", "label": "旋钮外径 mm · 模型 / 草图", "note": "中心高 z 20.2 / 18.2（参考图≈21.0）", "color": "#B7791F" },
+    { "value": "z 74.5 / 73.3", "label": "接缝高度 mm · 模型 / 草图", "note": "参考图≈76.0；取参考图与草图的折中", "color": "#B7791F" }
+  ],
+  "footer": "[作者决定] 草图无标注尺寸：锚定轮廓宽 221 px = 84 mm，取总高 H = 164 mm（草图 163.1 / 参考图≈165.5）。未建模：旋钮上方刻度弧（草图有、参考图无）。参数与假设见 01_读图与方案/读图档案.md、建模方案.md；误差迭代见 误差日志.md。"
+}
