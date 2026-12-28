@@ -34,6 +34,22 @@
 | 布尔并集/交集只留下来一块 | 工具体与目标不相交时 Rhino 返回多块，`_largest_solid` 只保留最大块 | 保证工具体与目标有体积重叠；需要保留多块时拆成多次 `boolean` |
 | 外部 Python 3 `py_compile` 报 `rg.PipeCapMode.None` 处 SyntaxError | `None` 是 Py3 关键字，不能作属性名；IronPython 2.7 里合法 | 用 `getattr(rg.PipeCapMode, 'None')`；仓库脚本已改，可整体 `py_compile` |
 
+## A3. 内部结构（v0.3：hollow / screw_post / rib / anchor / checks）
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `Brep.CreateShell(brep, [], t, tol)` 或 `None` 返回 `None`；对闭合实心件抽壳失败 | Rhino 9 实测 `CreateShell` 必须至少删 1 个面（`facesToRemove` 非空），否则直接返回 `None` | `open` 用 `"top"`/`"bottom"`/面索引；`select_open_faces` 只挑平面且法向近 ±Z 的面里 z 最高/最低者（圆角矩形挤出体只挑顶/底平面，不挑圆角面） |
+| 封闭空腔想用 `boolean cut` 挖内腔，结果布尔差返回空（体积 0） | Rhino 的 `CreateBooleanDifference` 对**完全嵌套**的刀具（无表面相交）返回空数组，盒中盒、圆柱套圆柱、圆角盒都如此（已实测） | 用 `sealed_cavity_brep`：外壳 `DuplicateBrep` + 内腔 `DuplicateBrep` 后 `Flip()`（法向朝内）再 `Append`，得到 `IsSolid=true`、体积 = 外壳−内腔 的多壳 brep；体积符号不对时整体 `Flip`。**不要**对这类封闭多壳件做 `no_overlap` 布尔（未验证），校核用 `bbox_inside` 或对开口壳做 |
+| `hollow` cavity 报「needs target built by primitive…」 | 对象经过布尔/圆角/圆管/并集后原始规格元数据被清掉（`meta=None`） | 先 `hollow` 再并入螺丝柱/筋，或改用 `shell` 开口方式，或直接在轮廓里画内外壁（revolve） |
+| `hollow` cavity 生成内腔时 `'tuple' object has no attribute 'X'` | `make_primitive(cylinder)` 返回的 `origin` 是 `(x,y,z)` tuple，不是 `Point3d` | 内缩平移用索引 `origin[0] + axis.X * t`（库已修）；写新 builder 时注意其它返回结构也有 tuple/dict 混用 |
+| 水平圆柱（电池等）位置上下不对、干涉外壳 | `primitive cylinder` 的 `origin` 是**底面圆中心**，沿 `axis` 拉伸；`axis:[0,1,0]` 时半径在 z 向上下各占 `r`，不是从 origin 往上长 | 底面中心 z = 离地间隙 + `r`（如 `wall_t + 1.5 + battery_r`）；锚定后 bbox 的 y 范围 = `origin.y … origin.y + height` |
+| 螺丝柱/筋 `union_to` 并入外壳后没变化或报并集失败 | 工具体与目标只接触无体积重叠（共面贴合），Rhino 并集返回空/原样 | 柱子/筋根部向目标里**多埋 0.5 mm**：锚点/起点用 `wall_t - 0.5`（从外 bbox 底面往内 0.5）；柱顶高度仍按内底面起算 |
+| 螺丝柱、加强筋原来用多个布尔拼（圆柱+法兰+底孔、三角筋切斜角）容易失败 | 多次布尔叠加，共面多 | 库改为**单条闭合 `(r,z)` 轮廓一次旋转**（法兰/盲孔/通孔/三角/梯形/矩形全在一个截面里），无布尔；`screw_post` 与 `rib` 合入外壳时才做一次 `union_to` |
+| `anchor.offset` 方向与预期相反/随对象缩放漂移 | `offset` 是**世界轴**偏移（不是对象局部轴），加在所选 bbox 锚点上；bbox 取的是外轮廓 | 锚点用 `bbox_anchor`：`at` 支持单词（`center/top/bottom/xmin/xmax/ymin/ymax/zmin/zmax`）和 3 段组合（`xmin-ymin-zmin`、`xmax-center-zmax`、`center-ymin-center`，段内 `<轴><min|max|center|c|mid>` 或裸 `center/c`）；内腔位置 = 外 bbox + 壁厚偏移 |
+| `anchor` 和 `origin`/`center` 同时写报错 | 两者互斥（`anchor` 会覆盖 `center`/`origin`/`plane.origin`） | 只写其一；`extrude` 用 `anchor` 时 `plane` 可省略或只写 `u/v` |
+| `gap` 校核判「被外壳包住的内部件」失败/值为负 | `gap` 是两 bbox 在某轴的**区间间隔** `max(b.min−a.max, a.min−b.max)`，被包住时区间重叠 → 负值 | 被包住的件用 `bbox_inside`（六面内缩 + `min_clearance`）；相邻并排件才用 `gap` |
+| `no_overlap` 对网格对象报错 / 共面贴合偶尔判失败 | 只支持 brep，内部做 `CreateBooleanIntersection`；共面/相切布尔不稳 | 给内部件与外壳留 ≥0.2 mm 间隙；网格对象改用 bbox/人工校核；`tol_mm3` 默认 0.01 mm³ 可调 |
+
 ## B. 视图取景（`nm_view.py`）
 
 | 现象 | 原因 | 处理 |

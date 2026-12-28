@@ -1,0 +1,390 @@
+{
+  "_comment": "Na建模 template (v0.3): internal-structure demo — open-top shell (hollow shell), 2 anchored screw posts with blind pilot holes + base flange (screw_post, union_to Body), triangular gusset rib and rectangular partition wall (rib, union_to Body), PCB/battery/motor placed via bbox anchors on Body, and 8 layout/interference checks (bbox_inside / no_overlap / gap). All dimensions are demo values [author-decided], not from a sketch. Expected: 4 closed objects, 8/8 checks pass.",
+  "work_dir": "C:/nm_work/internal",
+  "out_3dm": "model_out.3dm",
+  "export_glb": true,
+  "glb_name": "model.glb",
+  "tolerance": 0.01,
+  "params": {
+    "body_w": 90.0,
+    "body_d": 60.0,
+    "body_h": 42.0,
+    "corner_r": 8.0,
+    "wall_t": 2.0,
+    "post_inset": 8.0,
+    "post_h": 11.0,
+    "post_r": 3.2,
+    "post_pilot_r": 1.3,
+    "post_pilot_depth": 9.0,
+    "post_base_r": 4.8,
+    "post_base_h": 1.8,
+    "gusset_y": 14.0,
+    "gusset_len": 14.0,
+    "gusset_h": 14.0,
+    "partition_x": 14.0,
+    "partition_h": 16.0,
+    "rib_t": 1.6,
+    "pcb_w": 50.0,
+    "pcb_d": 24.0,
+    "pcb_t": 1.6,
+    "battery_r": 8.5,
+    "battery_len": 52.0,
+    "battery_x": 29.0,
+    "motor_r": 7.5,
+    "motor_h": 16.0,
+    "motor_x": -10.0,
+    "motor_y": 19.0
+  },
+  "layers": [
+    {
+      "name": "01 Shell",
+      "hex": "#E8E2D6"
+    },
+    {
+      "name": "05 PCB",
+      "hex": "#2E7D4F"
+    },
+    {
+      "name": "06 Battery",
+      "hex": "#3B4A5A"
+    },
+    {
+      "name": "07 Motor",
+      "hex": "#9AA3AD"
+    }
+  ],
+  "materials": {
+    "M-01": {
+      "name": "M-01 Warm White ABS",
+      "hex": "#E8E2D6",
+      "roughness": 0.55,
+      "metallic": 0.0
+    },
+    "M-05": {
+      "name": "M-05 PCB Green Solder Mask",
+      "hex": "#2E7D4F",
+      "roughness": 0.45,
+      "metallic": 0.0
+    },
+    "M-06": {
+      "name": "M-06 Battery Wrap Blue",
+      "hex": "#3B4A5A",
+      "roughness": 0.4,
+      "metallic": 0.1
+    },
+    "M-07": {
+      "name": "M-07 Motor Steel",
+      "hex": "#9AA3AD",
+      "roughness": 0.3,
+      "metallic": 0.85
+    }
+  },
+  "features": [
+    {
+      "type": "note",
+      "text": "outer enclosure: rounded-rect extrusion, origin on XY, extruded +Z by body_h"
+    },
+    {
+      "type": "extrude",
+      "name": "Body",
+      "layer": "01 Shell",
+      "material": "M-01",
+      "plane": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "u": [
+          1,
+          0,
+          0
+        ],
+        "v": [
+          0,
+          1,
+          0
+        ]
+      },
+      "profile": {
+        "shape": "rounded_rect",
+        "width": "body_w",
+        "height": "body_d",
+        "radius": "corner_r"
+      },
+      "vector": [
+        0,
+        0,
+        "body_h"
+      ]
+    },
+    {
+      "type": "hollow",
+      "target": "Body",
+      "mode": "shell",
+      "open": "top",
+      "thickness": "wall_t"
+    },
+    {
+      "type": "note",
+      "text": "2 mounting posts (screw posts) on the left compartment corners, blind pilot holes, unioned into Body (right bay is kept free for the battery)"
+    },
+    {
+      "type": "screw_post",
+      "union_to": "Body",
+      "anchor": {
+        "on": "Body",
+        "at": "xmin-ymin-zmin",
+        "offset": [
+          "post_inset",
+          "post_inset",
+          "wall_t - 0.5"
+        ]
+      },
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "height": "post_h",
+      "r_outer": "post_r",
+      "r_pilot": "post_pilot_r",
+      "pilot_depth": "post_pilot_depth",
+      "r_base": "post_base_r",
+      "base_height": "post_base_h"
+    },
+    {
+      "type": "screw_post",
+      "union_to": "Body",
+      "anchor": {
+        "on": "Body",
+        "at": "xmin-ymax-zmin",
+        "offset": [
+          "post_inset",
+          "-post_inset",
+          "wall_t - 0.5"
+        ]
+      },
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "height": "post_h",
+      "r_outer": "post_r",
+      "r_pilot": "post_pilot_r",
+      "pilot_depth": "post_pilot_depth",
+      "r_base": "post_base_r",
+      "base_height": "post_base_h"
+    },
+    {
+      "type": "note",
+      "text": "triangular gusset rib from the left inner wall (+X inward)"
+    },
+    {
+      "type": "rib",
+      "union_to": "Body",
+      "anchor": {
+        "on": "Body",
+        "at": "xmin-center-zmin",
+        "offset": [
+          "wall_t - 0.5",
+          "gusset_y",
+          "wall_t - 0.5"
+        ]
+      },
+      "length_dir": [
+        1,
+        0,
+        0
+      ],
+      "height_dir": [
+        0,
+        0,
+        1
+      ],
+      "length": "gusset_len",
+      "height": "gusset_h",
+      "height_end": 0,
+      "thickness": "rib_t"
+    },
+    {
+      "type": "note",
+      "text": "rectangular partition wall along Y at x = partition_x (height_end == height)"
+    },
+    {
+      "type": "rib",
+      "union_to": "Body",
+      "anchor": {
+        "on": "Body",
+        "at": "center-ymin-zmin",
+        "offset": [
+          "partition_x",
+          "wall_t - 0.5",
+          "wall_t - 0.5"
+        ]
+      },
+      "length_dir": [
+        0,
+        1,
+        0
+      ],
+      "height_dir": [
+        0,
+        0,
+        1
+      ],
+      "length": "body_d - 2 * wall_t + 1.0",
+      "height": "partition_h",
+      "height_end": "partition_h",
+      "thickness": "rib_t"
+    },
+    {
+      "type": "note",
+      "text": "internal components placed via bbox anchors on Body (offset from anchor in world axes)"
+    },
+    {
+      "type": "primitive",
+      "name": "PCB",
+      "layer": "05 PCB",
+      "material": "M-05",
+      "shape": "box",
+      "size": [
+        "pcb_w",
+        "pcb_d",
+        "pcb_t"
+      ],
+      "anchor": {
+        "on": "Body",
+        "at": "xmin-ymin-zmin",
+        "offset": [
+          "wall_t + 3 + pcb_w / 2",
+          "wall_t + 14 + pcb_d / 2",
+          "wall_t + 6 + pcb_t / 2"
+        ]
+      }
+    },
+    {
+      "type": "primitive",
+      "name": "Battery",
+      "layer": "06 Battery",
+      "material": "M-06",
+      "shape": "cylinder",
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "radius": "battery_r",
+      "height": "battery_len",
+      "anchor": {
+        "on": "Body",
+        "at": "xmax-ymin-zmin",
+        "offset": [
+          "battery_x - body_w / 2",
+          "wall_t + 2",
+          "wall_t + 1.5 + battery_r"
+        ]
+      }
+    },
+    {
+      "type": "primitive",
+      "name": "Motor",
+      "layer": "07 Motor",
+      "material": "M-07",
+      "shape": "cylinder",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "radius": "motor_r",
+      "height": "motor_h",
+      "anchor": {
+        "on": "Body",
+        "at": "xmin-ymin-zmin",
+        "offset": [
+          "body_w / 2 + motor_x",
+          "body_d / 2 + motor_y",
+          "wall_t"
+        ]
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "pcb_inside_body",
+      "type": "bbox_inside",
+      "inner": "PCB",
+      "outer": "Body",
+      "min_clearance": 1.5
+    },
+    {
+      "name": "battery_inside_body",
+      "type": "bbox_inside",
+      "inner": "Battery",
+      "outer": "Body",
+      "min_clearance": 1.5
+    },
+    {
+      "name": "motor_inside_body",
+      "type": "bbox_inside",
+      "inner": "Motor",
+      "outer": "Body",
+      "min_clearance": 1.5
+    },
+    {
+      "name": "pcb_no_overlap_shell",
+      "type": "no_overlap",
+      "a": "PCB",
+      "b": "Body"
+    },
+    {
+      "name": "battery_no_overlap_shell",
+      "type": "no_overlap",
+      "a": "Battery",
+      "b": "Body"
+    },
+    {
+      "name": "motor_no_overlap_shell",
+      "type": "no_overlap",
+      "a": "Motor",
+      "b": "Body"
+    },
+    {
+      "name": "battery_pcb_gap_x",
+      "type": "gap",
+      "a": "Battery",
+      "b": "PCB",
+      "axis": "x",
+      "min": 4.0
+    },
+    {
+      "name": "motor_pcb_gap_y",
+      "type": "gap",
+      "a": "Motor",
+      "b": "PCB",
+      "axis": "y",
+      "min": 1.0
+    }
+  ],
+  "expected": {
+    "objects": [
+      "Body",
+      "PCB",
+      "Battery",
+      "Motor"
+    ],
+    "bbox_min": [
+      -45.0,
+      -30.0,
+      0.0
+    ],
+    "bbox_max": [
+      45.0,
+      30.0,
+      42.0
+    ],
+    "bbox_tol": 0.5
+  }
+}

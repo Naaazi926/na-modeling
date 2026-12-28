@@ -62,7 +62,11 @@ M0 读图立据 ──► M1 参数与特征树(model.json) ──► M2 建模(
   - 盒体/异形件圆角 → `primitive.box.round_radius` / `extrude rounded_rect` 优先；少量边或非盒体用 `fillet`；
   - 重复件/对称件 → `pattern`（`linear` / `circular` / `mirror`）；
   - 滚花圈 → `knurl_ring`（闭合四边形网格环，齿数/齿深/内径可调）；
-  - 刻线/指示条 → `dial_mark`（定向薄盒）。
+  - 刻线/指示条 → `dial_mark`（定向薄盒）；
+  - 外壳抽空/内腔 → `hollow`（`mode:"shell"` 开口壳 + `open:"top"/"bottom"/面索引`；`mode:"cavity"` 封闭内腔）；
+  - 内部安装柱 → `screw_post`（底法兰、盲孔/通孔、可 `union_to` 外壳）；加强筋/隔板 → `rib`（三角/梯形/矩形隔墙，可 `union_to` 外壳）；
+  - 内部件（PCB/电池/电机等）摆放 → `primitive`/`extrude`/`screw_post`/`rib` 用 `anchor: {on, at, offset}` 相对外壳 bbox 定位；
+  - 内部布局校核 → 顶层 `checks`（`bbox_inside` / `gap` / `no_overlap`，失败写入 `problems` 并使 `ok=false`）。
 - 给每个对象定 `layer`（渲染分区，带 hex）与 `material`（`M-01…` 命名，供 **Na渲染** 接手），
   并写 `expected.objects / bbox_min / bbox_max / bbox_tol` 作为自检断言。
 
@@ -82,7 +86,7 @@ python scripts/nm_run.py --rhino "D:/Rhino 9/System/Rhino.exe" `
 - 看 `model_report.json`：`ok=true`、`problems=[]`、每个对象 `closed=true`、`volume_mm3>0`、bbox 在容差内。
   `closed=false` 多为轮廓首尾没接上或椭圆/样条端点不闭合；`bbox` 不符先查参数表达式的正负号/角度单位。
 - 失败先看 `work_dir/nm_model_log.txt` 末尾的 traceback。
-- 模板自带回归配置：`templates/model.example.json`（回转体 5 对象）、`templates/model.general.example.json`（22 对象，覆盖全部 v0.2 特征）、`templates/model.coverage.example.json`（13 对象，覆盖锥尖、竖面拉伸、定向拉伸、闭合放样、非满圈阵列、平头/两点圆管、盒刀、网格镜像等边界分支）。改脚本后三个模板都要跑通 `ok=true`，再跑旧案例 `model.json` 做回归（对象体积应完全一致）。
+- 模板自带回归配置：`templates/model.example.json`（回转体 5 对象）、`templates/model.general.example.json`（22 对象，覆盖全部 v0.2 特征）、`templates/model.coverage.example.json`（21 对象，覆盖锥尖、竖面/定向拉伸、闭合放样、非满圈阵列、平头/两点圆管、盒刀、网格镜像，以及 v0.3 的封闭内腔盒/圆柱、开口底壳、独立螺丝柱盲孔/通孔/横向、梯形筋、锚定挤出等边界分支）、`templates/model.internal.example.json`（4 对象 + 8 项校核：开口壳 + 2 螺丝柱并壳 + 三角筋/矩形隔墙并壳 + PCB/电池/电机锚定布局 + bbox/间隙/干涉校核）。改脚本后四个模板都要跑通 `ok=true`、`problems=[]`，再跑旧案例 `model.json` 做回归（对象体积应完全一致）；改了 `checks` 相关代码时补一次故意违规的负向测试（应 `ok=false`、退出码 1）。
 
 ---
 

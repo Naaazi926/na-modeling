@@ -1,6 +1,6 @@
 ---
 name: Na建模
-description: "草图 → 参数化 Rhino 外观模型 → 轮廓校核流水线：读草图并建立 px→比例→mm 证据链（不编造尺寸）→ 写参数化特征树 JSON（旋转体/基本体/拉伸/放样/圆管/布尔/圆角/阵列/滚花圈/指示条）→ 无头 Rhino 自动建模导出 3dm+GLB → 探针自动取景出多角度预览/渲染图 → 与草图及参考渲染做轮廓叠加、IoU 与尺寸对比，输出读图档案、建模方案、误差日志与对比板。当用户提到看草图建模、产品草图转 3D、读图建模、参数化建模、Rhino 自动建模、轮廓比对/叠加校核、/na-modeling，或想复用手绘草图→Rhino 建模流水线时使用。"
+description: "草图 → 参数化 Rhino 模型（外观 + 内部结构）→ 轮廓校核流水线：读草图并建立 px→比例→mm 证据链（不编造尺寸）→ 写参数化特征树 JSON（旋转体/基本体/拉伸/放样/圆管/布尔/圆角/阵列/滚花圈/指示条；抽壳 hollow / 螺丝柱 screw_post / 加强筋与隔板 rib / 锚点定位 anchor / 间隙与干涉校核 checks）→ 无头 Rhino 自动建模导出 3dm+GLB → 探针自动取景出多角度预览/渲染图 → 与草图及参考渲染做轮廓叠加、IoU 与尺寸对比，输出读图档案、建模方案、误差日志与对比板。当用户提到看草图建模、产品草图转 3D、读图建模、参数化建模、内部结构/抽壳/螺丝柱/加强筋/电池仓布局、Rhino 自动建模、轮廓比对/叠加校核、/na-modeling，或想复用手绘草图→Rhino 建模流水线时使用。"
 ---
 
 # 草图 → Rhino 参数化建模流水线
@@ -27,7 +27,7 @@ compare.json ─ nm_compare.py ──► overlay_front.png + side_by_side.png + 
 - 已有 `model.json`，只需要重跑建模、重出视图或重做轮廓校核。
 - 想复用手绘草图→Rhino 的流水线（脚本在 `scripts/`，配置样例在 `templates/`）。
 
-适用范围：硬表面产品外观（回转体、方盒、板件、放样壳、管件及其组合）可自动参数化建模；有机雕塑、软体布料、自由曲面补面等需手工/其它工具。能力边界见 `references/cookbook.md`；内部结构（内部件摆放与结构生成）能力见 cookbook 与版本记录。
+适用范围（v0.3）：硬表面产品**外观**（回转体、方盒、板件、放样壳、管件及其组合）与**常规内部结构**（外壳抽壳/内腔、螺丝柱/安装柱、加强筋/隔板、PCB/电池/电机等内部件相对外壳定位、间隙与干涉校核）可自动参数化建模；有机雕塑、软体布料、自由曲面补面、螺纹/卡扣细节、工程级公差与运动仿真等需手工/其它工具。能力边界（已能做 / 还不能做）见 `references/cookbook.md` 第 3 节与 README 版本记录。
 
 ## 技能约定
 
@@ -54,7 +54,7 @@ $S  = '<skill>\scripts'                              # 本技能 scripts 目录
 & $py "$S\nm_compare.py" --config "$W\scripts\compare.json"
 ```
 
-> 模板：`templates/model.example.json`（可直接跑通的最小回转体特征树）、`templates/model.general.example.json`（22 对象，覆盖全部 v0.2 特征）、`templates/model.coverage.example.json`（13 对象，覆盖边界分支）、`templates/views.example.json`、`templates/compare.example.json`、`templates/board.example.json`。
+> 模板：`templates/model.example.json`（可直接跑通的最小回转体特征树）、`templates/model.general.example.json`（22 对象，覆盖全部 v0.2 特征）、`templates/model.coverage.example.json`（21 对象，覆盖边界分支与 v0.3 内腔/螺丝柱/筋等）、`templates/model.internal.example.json`（4 对象 + 8 项校核：开口壳 + 螺丝柱/筋/隔板并壳 + PCB/电池/电机锚定布局）、`templates/views.example.json`、`templates/compare.example.json`、`templates/board.example.json`。
 
 ## 工作流
 
@@ -78,9 +78,14 @@ $S  = '<skill>\scripts'                              # 本技能 scripts 目录
   - 开孔/开座/开槽 → `boolean_cut`（圆柱或任意 primitive 刀具）或 `boolean`（`cut`/`union`/`intersect`，可 `consume`）；
   - 圆角 → 盒体优先 `round_radius`/`rounded_rect`，少量边或非盒体用 `fillet`；
   - 重复/对称件 → `pattern`（`linear`/`circular`/`mirror`）；
-  - 滚花圈 → `knurl_ring`；刻度/指示条 → `dial_mark`。
+  - 滚花圈 → `knurl_ring`；刻度/指示条 → `dial_mark`；
+  - 外壳抽壳/内腔 → `hollow`：`mode:"shell"` + `open:"top"/"bottom"/[面索引]`（开口壳，看得见内部）；`mode:"cavity"` + `open:"none"`（封闭内腔：primitive box/cylinder/sphere/ellipsoid/torus 或法向 extrude rounded_rect/circle/ellipse）；
+  - 内部安装柱 → `screw_post`（`height`/`r_outer` + 可选底法兰 `r_base/base_height`、顶面向下盲孔/通孔 `r_pilot/pilot_depth`；`union_to` 并入外壳或给 `name/layer/material` 独立留件）；
+  - 加强筋/隔板 → `rib`（`length_dir`/`height_dir`/`length`/`height`/`height_end`/`thickness`：`height_end=0` 三角筋，`0<he<height` 梯形筋，`he==height` 矩形隔墙；可 `union_to`）；
+  - 内部件定位 → `primitive` / `extrude` / `screw_post` / `rib` 用 `anchor: {on, at, offset}`（`on` 对象 bbox 的角/边/面/体心 + 世界轴 offset，如 `at:"xmin-ymin-zmin"`、`offset:["wall_t + 3 + w/2", …]`）；
+  - 内部布局校核 → 顶层 `checks`：`bbox_inside`（内件 bbox 在外壳内且六面留 `min_clearance`）、`gap`（两 bbox 沿轴间隔）、`no_overlap`（布尔交集 ≤ `tol_mm3`，抓实体干涉）；失败写入 `problems` 并使 `ok=false`。
 - 分层（渲染分区 + hex）、材质（`M-0x` + 建议 roughness/metallic）、对象命名、`expected` 断言（对象清单 + bbox + 容差）。
-- 完整字段见 `references/config-schema.md`；最小可跑样例见 `templates/model.example.json`，全特征样例见 `templates/model.general.example.json`。
+- 完整字段见 `references/config-schema.md`（1.13 `hollow` / 1.14 `screw_post` / 1.15 `rib` / 1.16 `anchor` / 1.17 `checks`）；最小可跑样例 `templates/model.example.json`，外观全特征 `templates/model.general.example.json`，内部结构 `templates/model.internal.example.json`，边界分支 `templates/model.coverage.example.json`。
 
 ### M2 建模 → `.3dm` + `.glb` + `model_report.json`
 
@@ -147,12 +152,12 @@ $S  = '<skill>\scripts'                              # 本技能 scripts 目录
 | `references/sketch-reading.md` | 读图与量测手册：锚点、轮廓提取、虚线剔除、接缝/圆角/旋钮量法、三源对照与标签用法 |
 | `references/config-schema.md` | `model.json`（全部特征与轮廓段类型）、`views.json`、`compare.json`、`board.json`、报告字段 |
 | `references/cookbook.md` | 原型→特征选型表、常用配方、能力边界、接新草图的训练协议、版本记录 |
-| `references/gotchas.md` | Rhino/IronPython 坑、通用内核与圆角/放样/圆管 API 坑、ViewCapture 取景、PNG 无 PIL、PowerShell/编码、命名交接（Na渲染） |
+| `references/gotchas.md` | Rhino/IronPython 坑、通用内核与圆角/放样/圆管 API 坑、内部结构坑（CreateShell 需删面、嵌套布尔返回空、锚点/校核）、ViewCapture 取景、PNG 无 PIL、PowerShell/编码、命名交接（Na渲染） |
 
 ## 能力边界与训练协议
 
-- 自动建模覆盖（v0.2）：回转体、基本体、拉伸、放样、圆管、布尔、圆角、阵列、滚花、指示条；不支持的可查 `references/cookbook.md` 第 3 节，交付时如实说明。
-- 接新草图固定循环：M0 读图 → 原型分类（cookbook 第 1 节）→ 试建 → 若缺特征：补 builder + dispatch + 测试模板/边界配置 + gotchas/schema 文档 → 三模板（example / general / coverage）与 Case-01 回归 → 版本记录 → 推送仓库并同步已安装副本。
+- 自动建模覆盖（v0.3）：**外观**——回转体、基本体、拉伸、放样、圆管、布尔、圆角、阵列、滚花、指示条；**内部结构**——`hollow` 抽壳/内腔、`screw_post` 螺丝柱、`rib` 加强筋/隔板、`anchor` 相对外壳定位、`checks` 间隙/干涉校核；不支持的可查 `references/cookbook.md` 第 3 节，交付时如实说明。
+- 接新草图固定循环：M0 读图 → 原型分类（cookbook 第 1 节）→ 试建 → 若缺特征：补 builder + dispatch + 测试模板/边界配置 + gotchas/schema 文档 → 四模板（example / general / coverage / internal）与 Case-01 回归 → 版本记录 → 推送仓库并同步已安装副本。
 - 每次交付都要说清：哪些是草图量测、哪些是 `[作者决定]` 折中/假设、哪些未建或超出当前边界。
 
 ## 脚本清单（`scripts/`）
@@ -160,8 +165,8 @@ $S  = '<skill>\scripts'                              # 本技能 scripts 目录
 | 文件 | 运行位置 | 作用 |
 | --- | --- | --- |
 | `nm_run.py` | 外部 Python | 无头启动 Rhino 执行 `nm_model.py` / `nm_view.py`，等待 `*_done.txt`，返回日志与退出码 |
-| `nm_rhino_lib.py` | Rhino 内 | 公共库：表达式求值、轮廓/旋转体、基本体、拉伸、放样、圆管、布尔、圆角、阵列变换、滚花网格、指示条盒、图层/材质、3dm 写盘、GLB 导出、日志/完成标记 |
-| `nm_model.py` | Rhino 内 | 解释 `model.json` 特征树 → 建对象 → 自检 → `model_out.3dm + model.glb + model_report.json` |
+| `nm_rhino_lib.py` | Rhino 内 | 公共库：表达式求值、轮廓/旋转体、基本体、拉伸、放样、圆管、布尔、圆角、阵列变换、滚花网格、指示条盒、抽壳/内腔、螺丝柱、加强筋、bbox 锚点、图层/材质、3dm 写盘、GLB 导出、日志/完成标记 |
+| `nm_model.py` | Rhino 内 | 解释 `model.json` 特征树（含 `hollow`/`screw_post`/`rib`/`anchor` 与顶层 `checks`）→ 建对象 → 自检 → `model_out.3dm + model.glb + model_report.json` |
 | `nm_view.py` | Rhino 内 | 解释 `views.json`：显示模式/投影/相机/探针自动取景 → PNG + `views_report.json` |
 | `nm_compare.py` | 外部 Python (+numpy) | 纯 numpy PNG 编解码；草图轮廓/接缝/旋钮圆拟合；模型轮廓分轴标定；叠加图、并排图、IoU/半宽误差、`compare_report.json` |
 | `make_board.ps1` | 外部 PowerShell (+System.Drawing) | `board.json` → 一页式 `对比板.png`（四联卡片 + 指标卡 + 脚注）；`-ConfigPath … -OutPath …` |

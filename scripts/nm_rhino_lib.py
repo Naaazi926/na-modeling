@@ -9,6 +9,7 @@ import codecs
 import json
 import math
 import os
+import re
 import time
 import traceback
 from collections import OrderedDict
@@ -758,6 +759,368 @@ def ensure_outward(geom, log=None):
         except Exception:
             pass
     return geom
+
+
+# ------------------------------------------------- internals / shell / structures
+
+def compute_extrude_vector(feat, env, pl):
+    """Evaluate an extrude feature's vector from `vector` or `height` (+ optional `dir`)."""
+    if feat.get('vector') is not None:
+        return _v(env.vec(feat['vector']))
+    h = float(env.num(feat['height']))
+    if feat.get('dir') is not None:
+        d = _unit(_v(env.vec(feat['dir'])))
+    else:
+        d = pl.Normal
+    return rg.Vector3d(d.X * h, d.Y * h, d.Z * h)
+
+
+def bbox_anchor(bb, mode):
+    """Pick a named point on an axis-aligned bbox [(x0,y0,z0),(x1,y1,z1)].
+
+    Single tokens: center, xmin, xmax, ymin, ymax, zmin, zmax, xc/yc/zc, top (= center-center-zmax),
+    bottom (= center-center-zmin). A single axis token moves only that axis (others center).
+    Combo (3 tokens joined by '-', ',' or spaces, x then y then z): e.g. 'xmin-ymin-zmin' corner,
+    'xmax-center-zmax', 'center-ymin-center'. Each axis token is <axis><min|max|center|c|mid> or bare center/c.
+    """
+    (x0, y0, z0), (x1, y1, z1) = bb
+    vals = {'x': {'min': x0, 'max': x1, 'c': (x0 + x1) * 0.5},
+            'y': {'min': y0, 'max': y1, 'c': (y0 + y1) * 0.5},
+            'z': {'min': z0, 'max': z1, 'c': (z0 + z1) * 0.5}}
+    m = str(mode or 'center').strip().lower()
+    if m == 'center':
+        return (vals['x']['c'], vals['y']['c'], vals['z']['c'])
+    if m == 'top':
+        return (vals['x']['c'], vals['y']['c'], vals['z']['max'])
+    if m == 'bottom':
+        return (vals['x']['c'], vals['y']['c'], vals['z']['min'])
+
+    def kind_of(k):
+        k = str(k).lower()
+        if k in ('min', 'max'):
+            return k
+        if k in ('c', 'center', 'mid', 'middle'):
+            return 'c'
+        raise ValueError('bad bbox anchor token %r' % (k,))
+
+    parts = [p for p in re.split(r'[-,\s]+', m) if p]
+    if len(parts) == 1 and parts[0][0] in vals and len(parts[0]) > 1:
+        ax = parts[0][0]
+        pt = [vals['x']['c'], vals['y']['c'], vals['z']['c']]
+        pt['xyz'.index(ax)] = vals[ax][kind_of(parts[0][1:])]
+        return tuple(pt)
+    if len(parts) == 3:
+        out = []
+        for p, ax in zip(parts, ('x', 'y', 'z')):
+            if p in ('center', 'c', 'mid', 'middle'):
+                out.append(vals[ax]['c'])
+            elif p[0] == ax and len(p) > 1:
+                out.append(vals[ax][kind_of(p[1:])])
+            else:
+                raise ValueError('bad bbox anchor combo token %r for axis %s in %r' % (p, ax, mode))
+        return tuple(out)
+    raise ValueError('unknown bbox anchor mode: %r (use center|top|bottom|xmin..zmax, or an x-y-z combo like xmin-ymin-zmin)' % (mode,))
+
+
+def build_inner_cavity(meta, env, thickness, tol, log=None):
+    """Analytic inner cavity for hollowing known containers.
+
+    meta = {'kind': 'primitive', 'spec': raw primitive feature}
+        or {'kind': 'extrude', 'spec': raw extrude feature}
+    Supported: primitive box / cylinder / sphere / ellipsoid / torus; extrude (perpendicular) with
+    rounded_rect / circle / ellipse. Returns a closed solid brep (outer shape inset by `thickness`).
+    Use `sealed_cavity_brep(outer, inner)` to turn outer + this inner cavity into one hollow solid.
+    """
+    kind = meta.get('kind')
+    spec = meta.get('spec') or {}
+    t = float(thickness)
+    if t <= 0:
+        raise ValueError('hollow thickness must be > 0')
+    if kind == 'primitive':
+        shape = spec.get('shape')
+        if shape == 'box':
+            size = [float(x) for x in env.vec(spec['size'])]
+            inner = [s - 2.0 * t for s in size]
+            if min(inner) <= max(tol, 1e-6):
+                raise ValueError('hollow thickness %.3f too large for box size %s' % (t, [round(s, 3) for s in size]))
+            rr = float(env.num(spec.get('round_radius', 0.0)))
+            rr2 = max(rr - t, 0.0) if rr > 1e-9 else 0.0
+            if rr2 < 0.05:
+                rr2 = 0.0
+            inner_spec = {'shape': 'box', 'center': spec.get('center', [0.0, 0.0, 0.0]),
+                          'size': inner, 'round_radius': rr2}
+            if spec.get('axis') is not None:
+                inner_spec['axis'] = spec['axis']
+            if spec.get('x_hint') is not None:
+                inner_spec['x_hint'] = spec['x_hint']
+            return make_primitive(inner_spec, env, tol, log)
+        if shape == 'cylinder':
+            origin = env.vec(spec.get('origin', [0.0, 0.0, 0.0]))
+            axis = _unit(_v(env.vec(spec.get('axis', [0.0, 0.0, 1.0]))))
+            r = float(env.num(spec['radius']))
+            h = float(env.num(spec['height']))
+            if r - t <= max(tol, 1e-6) or h - 2.0 * t <= max(tol, 1e-6):
+                raise ValueError('hollow thickness %.3f too large for cylinder r=%.3f h=%.3f' % (t, r, h))
+            inner_spec = {'shape': 'cylinder',
+                          'origin': [origin[0] + axis.X * t, origin[1] + axis.Y * t, origin[2] + axis.Z * t],
+                          'axis': [axis.X, axis.Y, axis.Z], 'radius': r - t, 'height': h - 2.0 * t}
+            return make_primitive(inner_spec, env, tol, log)
+        if shape == 'sphere':
+            r = float(env.num(spec['radius']))
+            if r - t <= max(tol, 1e-6):
+                raise ValueError('hollow thickness %.3f too large for sphere radius %.3f' % (t, r))
+            inner_spec = {'shape': 'sphere', 'center': spec.get('center', [0.0, 0.0, 0.0]), 'radius': r - t}
+            return make_primitive(inner_spec, env, tol, log)
+        if shape == 'ellipsoid':
+            rad = [float(x) for x in env.vec(spec['radii'])]
+            if min(rad) - t <= max(tol, 1e-6):
+                raise ValueError('hollow thickness %.3f too large for ellipsoid radii %s' % (t, [round(x, 3) for x in rad]))
+            inner_spec = {'shape': 'ellipsoid', 'center': spec.get('center', [0.0, 0.0, 0.0]),
+                          'radii': [x - t for x in rad]}
+            if spec.get('axis') is not None:
+                inner_spec['axis'] = spec['axis']
+            if spec.get('x_hint') is not None:
+                inner_spec['x_hint'] = spec['x_hint']
+            return make_primitive(inner_spec, env, tol, log)
+        if shape == 'torus':
+            major = float(env.num(spec.get('major_radius', spec.get('radius'))))
+            minor = float(env.num(spec['minor_radius']))
+            if minor - t <= max(tol, 1e-6):
+                raise ValueError('hollow thickness %.3f too large for torus minor radius %.3f' % (t, minor))
+            inner_spec = {'shape': 'torus', 'center': spec.get('center', [0.0, 0.0, 0.0]),
+                          'major_radius': major, 'minor_radius': minor - t}
+            if spec.get('axis') is not None:
+                inner_spec['axis'] = spec['axis']
+            if spec.get('x_hint') is not None:
+                inner_spec['x_hint'] = spec['x_hint']
+            return make_primitive(inner_spec, env, tol, log)
+        raise ValueError('closed cavity from primitive supports box / cylinder / sphere / ellipsoid / torus (got %r); use shell mode with an open face or model the walls directly' % (shape,))
+    if kind == 'extrude':
+        pl = plane_from_spec(env_plane_spec(spec.get('plane') or {}, env))
+        vec = compute_extrude_vector(spec, env, pl)
+        lv = vec.Length
+        if lv < 1e-9:
+            raise ValueError('extrude vector is zero')
+        uv = rg.Vector3d(vec)
+        uv.Unitize()
+        if abs(_dot(uv, pl.Normal)) < 0.999:
+            raise ValueError('closed cavity requires extrusion perpendicular to the profile plane')
+        prof = spec.get('profile') or {}
+        ph = prof.get('shape')
+        cen = [float(env.num(x)) for x in (prof.get('center') or [0.0, 0.0])]
+        if lv - 2.0 * t <= max(tol, 1e-6):
+            raise ValueError('hollow thickness %.3f too large for extrusion length %.3f' % (t, lv))
+        if ph == 'rounded_rect':
+            w = float(env.num(prof['width']))
+            h = float(env.num(prof['height']))
+            r = float(env.num(prof.get('radius', 0.0)))
+            if w - 2.0 * t <= max(tol, 1e-6) or h - 2.0 * t <= max(tol, 1e-6):
+                raise ValueError('hollow thickness %.3f too large for rounded_rect %.3f x %.3f' % (t, w, h))
+            r2 = max(r - t, 0.0) if r > 1e-9 else 0.0
+            if r2 < 0.05:
+                r2 = 0.0
+            inner_prof = {'shape': 'rounded_rect', 'width': w - 2.0 * t, 'height': h - 2.0 * t,
+                          'radius': r2, 'center': cen}
+        elif ph == 'circle':
+            r = float(env.num(prof['radius']))
+            if r - t <= max(tol, 1e-6):
+                raise ValueError('hollow thickness %.3f too large for circle radius %.3f' % (t, r))
+            inner_prof = {'shape': 'circle', 'radius': r - t, 'center': cen}
+        elif ph == 'ellipse':
+            rad = [float(x) for x in env.vec(prof['radii'])]
+            if rad[0] - t <= max(tol, 1e-6) or rad[1] - t <= max(tol, 1e-6):
+                raise ValueError('hollow thickness %.3f too large for ellipse radii %.3f, %.3f' % (t, rad[0], rad[1]))
+            inner_prof = {'shape': 'ellipse', 'radii': [rad[0] - t, rad[1] - t], 'center': cen}
+        else:
+            raise ValueError('closed cavity from extrude supports rounded_rect / circle / ellipse profiles only (got %r)' % (ph,))
+        o0 = pl.PointAt(0.0, 0.0)
+        inner_origin = [o0.X + uv.X * t, o0.Y + uv.Y * t, o0.Z + uv.Z * t]
+        inner_pl = {'origin': inner_origin,
+                    'u': [pl.XAxis.X, pl.XAxis.Y, pl.XAxis.Z],
+                    'v': [pl.YAxis.X, pl.YAxis.Y, pl.YAxis.Z]}
+        inner_vec = [uv.X * (lv - 2.0 * t), uv.Y * (lv - 2.0 * t), uv.Z * (lv - 2.0 * t)]
+        return extrude_profile_plane(inner_prof, env, tol, plane_from_spec(inner_pl), inner_vec, log)
+    raise ValueError('no analytic cavity metadata for hollow (only primitive box/cylinder and extrude rounded_rect/circle/ellipse)')
+
+
+def sealed_cavity_brep(outer, inner, tol=0.01, log=None):
+    """Sealed hollow solid = outer shell + inward-oriented inner shell in ONE Brep.
+
+    Rhino's CreateBooleanDifference returns nothing when a cutter is completely inside the target
+    (no surface intersection), even for plain nested boxes (probed 2026-12). Building the two shells
+    directly (outer outward + inner flipped inward) gives IsSolid=True and VolumeMassProperties =
+    outer - inner, with no boolean involved.
+    """
+    if outer is None or not outer.IsSolid:
+        raise RuntimeError('sealed cavity: outer must be a closed solid')
+    if inner is None or not inner.IsSolid:
+        raise RuntimeError('sealed cavity: inner must be a closed solid')
+    out = outer.DuplicateBrep()
+    ic = inner.DuplicateBrep()
+    ic.Flip()
+    out.Append(ic)
+    if not out.IsSolid:
+        raise RuntimeError('sealed cavity: combined brep is not solid')
+    v = brep_volume(out)
+    if v <= 0:
+        out.Flip()
+        v = brep_volume(out)
+    if v <= 0:
+        raise RuntimeError('sealed cavity: non-positive volume (inner larger than outer?)')
+    if v >= brep_volume(outer) - 1e-9:
+        raise RuntimeError('sealed cavity: inner cavity removed no material')
+    if log is not None:
+        log.append('  sealed cavity: outer %.3f - inner %.3f = %.3f (faces %d)' % (
+            brep_volume(outer), brep_volume(inner), v, out.Faces.Count))
+    return out
+
+
+def select_open_faces(brep, open_spec, tol):
+    """Resolve hollow `open` spec ('top' | 'bottom' | [face indices]) -> face index list."""
+    if isinstance(open_spec, (list, tuple)):
+        idx = [int(i) for i in open_spec]
+        for i in idx:
+            if i < 0 or i >= brep.Faces.Count:
+                raise ValueError('hollow open face index out of range: %d (faces=%d)' % (i, brep.Faces.Count))
+        return idx
+    s = str(open_spec).lower()
+    if s in ('top', 'bottom'):
+        best = None
+        best_z = 0.0
+        for i in range(brep.Faces.Count):
+            f = brep.Faces[i]
+            try:
+                if not f.IsPlanar(float(tol)):
+                    continue
+                du = f.Domain(0)
+                dv = f.Domain(1)
+                n = f.NormalAt(du.Mid, dv.Mid)
+                if abs(n.Z) < 0.9:
+                    continue
+                z = f.GetBoundingBox(True).Center.Z
+            except Exception:
+                continue
+            if best is None or (s == 'top' and z > best_z) or (s == 'bottom' and z < best_z):
+                best = i
+                best_z = z
+        if best is None:
+            raise RuntimeError('hollow: no planar %s face (normal along +/-Z) found' % s)
+        return [best]
+    raise ValueError('unknown hollow open spec: %r (use "none", "top", "bottom" or face index list)' % (open_spec,))
+
+
+def shell_brep(brep, face_indices, thickness, tol, log=None):
+    """Hollow a brep by removing `face_indices` openings, wall thickness `thickness` (closed thick solid)."""
+    arr = System.Array[System.Int32]([int(i) for i in face_indices])
+    res = None
+    try:
+        res = rg.Brep.CreateShell(brep, arr, float(thickness), float(tol))
+    except Exception as e:
+        if log is not None:
+            log.append('  shell exception: %s' % e)
+    if not res:
+        raise RuntimeError('Brep.CreateShell returned no breps (thickness %.3f on faces %s)' % (float(thickness), list(face_indices)))
+    out = _largest_solid(res, tol, log)
+    if out is None or not out.IsSolid or brep_volume(out) <= 0:
+        raise RuntimeError('shell produced a non-solid result')
+    return out
+
+
+def screw_post_brep(origin, axis, height, r_outer, r_pilot=0.0, pilot_depth=0.0, r_base=0.0, base_height=0.0,
+                    tol=0.01, log=None):
+    """Mounting boss / screw post built as one closed profile of revolution (no booleans).
+
+    origin/axis: base center and growth direction; height: total post height.
+    pilot_depth >= height -> through hole; 0 or r_pilot <= 0 -> solid peg.
+    r_base/base_height: optional wider flange at the base (r_base > r_outer, base_height <= height).
+    Pilot hole is measured from the top (free end) downward.
+    """
+    o = _v(origin)
+    ax = _unit(_v(axis))
+    h = float(height)
+    ro = float(r_outer)
+    rp = float(r_pilot or 0.0)
+    pd = float(pilot_depth or 0.0)
+    rb = float(r_base or 0.0)
+    bh = float(base_height or 0.0)
+    if h <= 0 or ro <= 0:
+        raise ValueError('screw_post height and r_outer must be > 0')
+    if rp > 1e-9 and rp >= ro - 1e-6:
+        raise ValueError('screw_post r_pilot (%.3f) must be < r_outer (%.3f)' % (rp, ro))
+    flange = rb > ro + 1e-9 and bh > 1e-9
+    if rb > 1e-9 and bh > 1e-9 and rb < ro - 1e-9:
+        raise ValueError('screw_post r_base (%.3f) must be >= r_outer (%.3f)' % (rb, ro))
+    bhh = min(bh, h) if flange else 0.0
+    r0 = rb if flange else ro
+    has_pilot = rp > 1e-9 and pd > 1e-9
+    through = has_pilot and pd >= h - 1e-6
+
+    if through:
+        pts = [(rp, 0.0), (r0, 0.0)]
+        if flange:
+            pts += [(r0, bhh), (ro, bhh)]
+        pts += [(ro, h), (rp, h), (rp, 0.0)]
+    else:
+        pts = [(0.0, 0.0), (r0, 0.0)]
+        if flange:
+            pts += [(r0, bhh), (ro, bhh)]
+        pts += [(ro, h)]
+        if has_pilot:
+            pts += [(rp, h), (rp, h - pd), (0.0, h - pd)]
+        else:
+            pts += [(0.0, h)]
+        pts.append((0.0, 0.0))
+
+    crv = rg.PolylineCurve([pt3(r, z) for r, z in pts])
+    ax_line = rg.Line(rg.Point3d(0, 0, 0), rg.Point3d(0, 0, 1))
+    body = revolve_profile(crv, ax_line, tol, log)
+    if body is None or not body.IsSolid:
+        raise RuntimeError('screw_post revolution failed')
+    return transform_to_frame(body, (o.X, o.Y, o.Z), (ax.X, ax.Y, ax.Z))
+
+
+def rib_brep(origin, length_dir, height_dir, length, height, height_end=0.0, thickness=1.5, tol=0.01, log=None):
+    """Gusset / rib / partition plate: triangular (height_end=0), trapezoid (0<height_end<height) or
+    rectangular divider (height_end == height), extruded by `thickness`.
+
+    origin: base start point at the wall; u = length_dir (inward); v = height_dir (orthogonalized);
+    plate is centered on the u-v plane (thickness / 2 each side). Profile: (0,0) -> (length,0)
+    -> (length, height_end) [if > 0] -> (0, height) -> close.
+    """
+    o = _v(origin)
+    u = _unit(_v(length_dir))
+    hd = _v(height_dir)
+    v = hd - u * _dot(hd, u)
+    if not v.Unitize():
+        raise ValueError('rib height_dir must not be parallel to length_dir')
+    n = rg.Vector3d.CrossProduct(u, v)
+    if not n.Unitize():
+        raise ValueError('rib frame is degenerate')
+    lg = float(length)
+    hh = float(height)
+    he = float(height_end or 0.0)
+    th = float(thickness)
+    if lg <= 0 or hh <= 0 or th <= 0:
+        raise ValueError('rib length / height / thickness must be > 0')
+    if he < -1e-9 or he > hh + 1e-9:
+        raise ValueError('rib height_end must satisfy 0 <= height_end <= height')
+
+    def P3(a, b, c):
+        return rg.Point3d(o.X + u.X * a + v.X * b + n.X * c,
+                          o.Y + u.Y * a + v.Y * b + n.Y * c,
+                          o.Z + u.Z * a + v.Z * b + n.Z * c)
+
+    c0 = -th * 0.5
+    pts = [P3(0.0, 0.0, c0), P3(lg, 0.0, c0)]
+    if he > 1e-9:
+        pts.append(P3(lg, he, c0))
+    pts.append(P3(0.0, hh, c0))
+    pts.append(P3(0.0, 0.0, c0))
+    crv = rg.PolylineCurve(pts)
+    srf = rg.Surface.CreateExtrusion(crv, rg.Vector3d(n.X * th, n.Y * th, n.Z * th))
+    if srf is None:
+        raise RuntimeError('rib extrusion failed')
+    return normalize_brep(srf.ToBrep(), tol, log)
 
 
 # ----------------------------------------------------------------------- meshes

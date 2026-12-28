@@ -1,5 +1,5 @@
 {
-  "_comment": "Na建模 template: coverage / regression config. Exercises the branches not hit by model.general.example.json: sharp cone tip, circle extrusion on a vertical plane, rounded_rect height+dir extrusion, closed loft, partial-angle circular pattern, flat-cap polyline pipe, 2-point pipe, box cutter via boolean_cut, mirrored mesh (knurl) with outward flip. 13 closed objects, bbox [-10,-25,-5]..[118,22,24.02] mm. Units mm, Z up, front = -Y.",
+  "_comment": "Na建模 template: coverage / regression config. Exercises the branches not hit by model.general.example.json / model.internal.example.json: sharp cone tip, circle extrusion on a vertical plane, rounded_rect height+dir extrusion, closed loft, partial-angle circular pattern, flat-cap polyline pipe, 2-point pipe, box cutter via boolean_cut, mirrored mesh (knurl) with outward flip, sealed cavity hollow (box with round_radius + cylinder), shell hollow open bottom, standalone screw posts (blind pilot / through pilot / plain along +X), trapezoid rib, extrude placed by anchor, and a gap check. 21 closed objects, bbox [-10,-43,-5]..[179,36.8,24.1] mm. Units mm, Z up, front = -Y.",
   "work_dir": "C:/nm_work/coverage",
   "out_3dm": "model_out.3dm",
   "export_glb": false,
@@ -84,16 +84,63 @@
       "plane": { "origin": [0.0, -20.0, 0.0], "u": [0, 1, 0], "v": [0, 0, 1] },
       "profile": { "shape": "rounded_rect", "width": 10.0, "height": 6.0, "radius": 2.0, "center": [0.0, 0.0] },
       "height": 8.0, "dir": [1.0, 0.0, 0.0]
+    },
+
+    {
+      "_comment": "v0.3 internal-structure coverage",
+      "type": "primitive", "name": "Cavity_Box", "layer": "01 Shell", "material": "M-01",
+      "shape": "box", "center": [140.0, 0.0, 10.0], "size": [30.0, 20.0, 20.0], "round_radius": 4.0
+    },
+    { "type": "hollow", "target": "Cavity_Box", "open": "none", "thickness": 2.5 },
+    {
+      "type": "primitive", "name": "Cavity_Cyl", "layer": "01 Shell", "material": "M-01",
+      "shape": "cylinder", "origin": [170.0, -10.0, 0.0], "axis": [0, 0, 1], "radius": 9.0, "height": 24.0
+    },
+    { "type": "hollow", "target": "Cavity_Cyl", "mode": "cavity", "open": "none", "thickness": 1.5 },
+    {
+      "type": "primitive", "name": "Shell_Bottom", "layer": "01 Shell", "material": "M-01",
+      "shape": "box", "center": [140.0, -35.0, 8.0], "size": [24.0, 16.0, 16.0]
+    },
+    { "type": "hollow", "target": "Shell_Bottom", "mode": "shell", "open": "bottom", "thickness": 2.0 },
+    {
+      "type": "screw_post", "name": "Post_Blind", "layer": "02 Dark", "material": "M-02",
+      "origin": [132.0, 32.0, 0.0], "axis": [0, 0, 1], "height": 12.0, "r_outer": 3.2,
+      "r_pilot": 1.4, "pilot_depth": 7.0, "r_base": 4.8, "base_height": 2.0
+    },
+    {
+      "type": "screw_post", "name": "Post_Through", "layer": "02 Dark", "material": "M-02",
+      "origin": [146.0, 32.0, 0.0], "axis": [0, 0, 1], "height": 10.0, "r_outer": 3.0,
+      "r_pilot": 1.2, "pilot_depth": 10.0
+    },
+    {
+      "type": "screw_post", "name": "Post_Plain", "layer": "02 Dark", "material": "M-02",
+      "origin": [156.0, 32.0, 0.0], "axis": [1, 0, 0], "height": 8.0, "r_outer": 2.5
+    },
+    {
+      "type": "rib", "name": "Rib_Trap", "layer": "02 Dark", "material": "M-02",
+      "origin": [166.0, 30.0, 0.0], "length_dir": [1, 0, 0], "height_dir": [0, 0, 1],
+      "length": 12.0, "height": 10.0, "height_end": 4.0, "thickness": 1.6
+    },
+    {
+      "type": "extrude", "name": "Anchor_Puck", "layer": "02 Dark", "material": "M-02",
+      "anchor": { "on": "Cavity_Box", "at": "center", "offset": [0.0, 0.0, 10.0] },
+      "profile": { "shape": "circle", "radius": 6.0 },
+      "height": 3.0
     }
+  ],
+  "checks": [
+    { "name": "cavity_gap_x", "type": "gap", "a": "Cavity_Box", "b": "Cavity_Cyl", "axis": "x", "min": 5.0 }
   ],
   "expected": {
     "objects": [
       "Cone_Sharp", "Extrude_Vert", "Box_Target", "Ellipse_Plate", "Loft_Closed",
       "Bolt_Partial", "Bolt_Partial_02", "Bolt_Partial_03", "Knurl_A", "Knurl_A_Mirror",
-      "Pipe_Flat", "Pipe_Round_Line", "Extrude_Dir"
+      "Pipe_Flat", "Pipe_Round_Line", "Extrude_Dir",
+      "Cavity_Box", "Cavity_Cyl", "Shell_Bottom", "Post_Blind", "Post_Through", "Post_Plain",
+      "Rib_Trap", "Anchor_Puck"
     ],
-    "bbox_min": [-10.0, -25.0, -5.0],
-    "bbox_max": [118.0, 22.0, 24.1],
+    "bbox_min": [-10.0, -43.0, -5.0],
+    "bbox_max": [179.0, 36.8, 24.1],
     "bbox_tol": 0.15
   }
 }

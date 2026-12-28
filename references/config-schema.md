@@ -19,6 +19,7 @@
 | `layers` | array | — | `[{"name": "01 Body Cream", "hex": "#EBE3D3"}, …]` 图层（= 渲染分区）；对象所在图层的颜色即对象显示色 |
 | `materials` | object | — | `{"M-01": {"name": "M-01 Cream Matte", "hex": "#E9E2D2", "roughness": 0.56, "metallic": 0.0}, …}`；生成同名 RenderMaterial 并挂到对象；**`M-0x` 命名可直接被 Na渲染 的 `look.json` 按 key 对应** |
 | `features` | array | — | 特征列表，按顺序执行（见下） |
+| `checks` | array | — | 可选，装配/内部布局校核（见 1.17）：`bbox_inside` / `gap` / `no_overlap`；任一失败写入 `problems` 并使 `ok=false` |
 | `expected` | object | — | 自检断言：`objects`（对象名清单）、`bbox_min`、`bbox_max`、`bbox_tol`（默认 0.5 mm）；不满足写入 `problems` 并使 `ok=false` |
 
 ### 特征类型
@@ -36,9 +37,13 @@
 | `pattern` | 线性/圆周/镜像复制 | 按键栅格、环形孔位、对称件 |
 | `knurl_ring` | 直纹滚花闭合四边形网格环 | 滚花旋钮 |
 | `dial_mark` | 表盘定向薄盒标记 | 指示条/刻度线 |
+| `hollow` | 抽壳/内腔：`shell`（开口壳体，删面抽壳）或 `cavity`（封闭内腔，多壳 brep） | 外壳内腔、方盒/圆柱机身、封闭空腔 |
+| `screw_post` | 螺丝柱/安装柱（可带底法兰、盲孔/通孔），可 `union_to` 并入目标 | 内部安装柱、定位柱、螺柱 |
+| `rib` | 加强筋/隔板（三角筋、梯形筋、矩形隔墙），可 `union_to` 并入目标 | 加强筋、电池仓隔板、加强墙 |
 | `note` | 仅写日志 | 设计备注 |
 
-> 模板：`templates/model.general.example.json`（22 对象，覆盖全部新特征）、`templates/model.coverage.example.json`（13 对象，覆盖边界分支）。
+> **布局辅助**：`primitive` 与 `extrude` 可用 `anchor`（见 1.16）按另一对象的 bbox 锚点摆放；`screw_post` / `rib` 同样支持 `anchor` 代替 `origin`。
+> 模板：`templates/model.general.example.json`（22 对象，覆盖全部 v0.2 特征）、`templates/model.coverage.example.json`（21 对象，边界分支）、`templates/model.internal.example.json`（4 对象 + 8 项校核，内部结构演示）。
 
 #### 1.1 `revolve` — 平面轮廓绕轴旋转成闭合实体
 
@@ -208,9 +213,105 @@
 
 `{"type": "note", "text": "…"}`：仅写日志，不产生几何。
 
+#### 1.13 `hollow` — 抽壳 / 内腔
+
+```json
+{ "type": "hollow", "target": "Body", "mode": "shell", "open": "top", "thickness": "wall_t" }
+{ "type": "hollow", "target": "Cavity_Box", "mode": "cavity", "open": "none", "thickness": 2.5 }
+```
+
+- `target`：已有 brep 对象；结果原地替换（保留名字/图层/材质），要求结果 `IsSolid` 且体积 > 0。
+- `thickness`：壁厚（mm / 表达式），必须 > 0 且小于内腔尺寸的一半。
+- `open`：`"top"`（默认）/`"bottom"`/`[面索引]` → 删掉该面后抽壳（开口壳体）；`"none"` → 封闭内腔。
+- `mode`：默认 `open=="none"` 时 `cavity`，否则 `shell`。
+  - `shell`：`Brep.CreateShell(brep, facesToRemove, t, tol)`。至少删 1 个面（空数组会返回 None）；`top/bottom` 只找**平面且法向近 ±Z** 的面中 z 最大/最小者（圆角矩形挤出体、方盒已实测可行；圆柱顶/底也是平面，同理适用）。适合外轮廓开出内腔的壳体（开口杯/盒）。
+  - `cavity`：解析内缩生成内腔 + 内外双壳合成一个 brep（`sealed_cavity_brep`，外法向 + 内翻壳）。**不是布尔差**：Rhino 的 `CreateBooleanDifference` 对完全嵌套的刀具返回空（见 gotchas）。当前支持：
+    - `primitive`：`box`（含 `round_radius`，内圆角 = r−t，自动轴向）、`cylinder`、`sphere`、`ellipsoid`、`torus`（内管半径 = minor−t）；
+    - `extrude`：法向拉伸的 `rounded_rect` / `circle` / `ellipse`。
+    - 其余（任意 2D 轮廓、loft、revolve、锥台、已布尔/圆角修改过的目标）请用 `shell` 开口方式，或直接在轮廓里画出内壁（revolve 内外双轮廓）。
+- 目标需保持创建时的「原始规格」（未经布尔/圆角/圆管等改写），否则 `cavity` 报错提示无法取内腔元数据。`shell` 不依赖原始规格。
+- 封闭内腔体的 `IsSolid=true`、`volume = 外壳 − 内腔`、`faces = 外壳面数 + 内腔面数`；体积/bbox 断言照常。
+
+#### 1.14 `screw_post` — 螺丝柱 / 安装柱
+
+```json
+{ "type": "screw_post", "name": "Post_A", "layer": "01 Shell", "material": "M-01",
+  "anchor": { "on": "Body", "at": "xmin-ymin-zmin", "offset": ["wall_t - 0.5", "inset", "wall_t - 0.5"] },
+  "axis": [0, 0, 1], "height": 11, "r_outer": 3.2,
+  "r_pilot": 1.3, "pilot_depth": 9, "r_base": 4.8, "base_height": 1.8 }
+{ "type": "screw_post", "union_to": "Body", "anchor": { "on": "Body", "at": "xmin-ymin-zmin", "offset": [8, 8, "wall_t - 0.5"] },
+  "height": 11, "r_outer": 3.2, "r_pilot": 1.3, "pilot_depth": 9, "r_base": 4.8, "base_height": 1.8 }
+```
+
+- 由一条 `(r,z)` 闭合轮廓旋转成单个闭合 brep（无布尔，带法兰/盲孔/通孔都稳）。
+- 位置：`origin`（底面中心）+ `axis`（生长方向，默认 [0,0,1]），**或** `anchor`（见 1.16；与 `origin` 二选一）。
+- `height`、`r_outer` 必填且 > 0。
+- `r_pilot` + `pilot_depth`：自**自由端（顶面）向下**的导向孔/螺丝底孔；`pilot_depth >= height` 为通孔，`r_pilot <= 0` 或 `pilot_depth <= 0` 为实心柱；要求 `r_pilot < r_outer`。底孔是直孔（无螺纹）。
+- `r_base` + `base_height`：底部加宽法兰（`r_base > r_outer`，`base_height ≤ height`），否则忽略。
+- `union_to`：可选目标对象名，构建后与目标做布尔并集（不会自动下移，需在 `origin` / `anchor.offset` 里把柱底嵌入目标 ≥0.3 mm，例如从内底面往下埋 0.5 mm，否则报 `union_to … failed`）；若同时给了 `name/layer/material`，柱体还会**另外保留**为独立对象；只写 `union_to` 不写 `name` 则只并入目标、不单独留件（推荐）。
+- 独立对象必须给 `name/layer/material`；既无 `name` 又无 `union_to` 会报错。
+
+#### 1.15 `rib` — 加强筋 / 隔板
+
+```json
+{ "type": "rib", "union_to": "Body", "anchor": { "on": "Body", "at": "xmin-center-zmin", "offset": ["wall_t - 0.5", 14, "wall_t - 0.5"] },
+  "length_dir": [1, 0, 0], "height_dir": [0, 0, 1], "length": 14, "height": 14, "height_end": 0, "thickness": 1.6 }
+{ "type": "rib", "name": "Divider", "layer": "01 Shell", "material": "M-01",
+  "origin": [14, -28.5, 1.5], "length_dir": [0, 1, 0], "height_dir": [0, 0, 1],
+  "length": 57, "height": 16, "height_end": 16, "thickness": 1.6 }
+```
+
+- 板状结构件：在由 `length_dir`（u，从起点向内的方向，默认 [1,0,0]）与 `height_dir`（v，默认 [0,0,1]，自动对 u 正交化）张成的平面内画截面，再沿法向 `u×v` 居中拉伸 `thickness`（两侧各一半）。
+- 截面：`(0,0) → (length,0) → (length,height_end) → (0,height)`。
+  - `height_end = 0`（默认）→ 三角加强筋；
+  - `0 < height_end < height` → 梯形加强筋；
+  - `height_end == height` → **矩形隔板/隔墙**（straight partition）。
+- 位置：`origin`（筋根起点，通常贴壁/贴底并略微嵌入 0.5 mm）**或** `anchor`。
+- `union_to` 语义同 `screw_post`：不会自动下移，需在 `origin` 或 `anchor.offset` 里把筋根**嵌入目标 ≥0.3 mm（推荐 0.5 mm）**，保证并集时有体积重叠；否则报 `union_to … failed`（make sure the base overlaps the target by >= 0.3 mm）。
+
+#### 1.16 `anchor` — 相对另一对象 bbox 的定位（`primitive` / `extrude` / `screw_post` / `rib`）
+
+```json
+{ "type": "primitive", "name": "PCB", "layer": "05 PCB", "material": "M-05",
+  "shape": "box", "size": ["pcb_w", "pcb_d", "pcb_t"],
+  "anchor": { "on": "Body", "at": "xmin-ymin-zmin",
+              "offset": ["wall_t + 3 + pcb_w / 2", "wall_t + 14 + pcb_d / 2", "wall_t + 6 + pcb_t / 2"] } }
+```
+
+- `anchor = {"on": "<对象名>", "at": "<锚点>", "offset": [dx,dy,dz]}`：取 `on` 对象当前几何的**世界轴对齐 bbox**，按 `at` 选中一个角/边中点/面心/体心，再加世界轴偏移 `offset`（表达式可），得到世界坐标点。
+- `at` 写法：
+  - 单词：`center`（默认）、`top`（= 水平中心 + 顶面 z）、`bottom`（= 水平中心 + 底面 z）、`xmin/xmax/ymin/ymax/zmin/zmax`（只变该轴，其余取中心）。
+  - 组合（3 段，x→y→z，用 `-` 连接）：每段为 `<轴><min|max|center|c|mid>` 或裸 `center/c`，如 `xmin-ymin-zmin`（最小角）、`xmax-ymin-zmin`、`center-ymin-center`（面心）、`xmax-center-zmax`。
+- 作用字段（该字段与 `anchor` 二选一，同时给出会报错）：
+  - `primitive`：`center`（box/sphere/ellipsoid/torus）或 `origin`（cylinder/cone/frustum）被设为锚点；
+  - `extrude`：`plane.origin` 被设为锚点（可只写 `plane: {"u":…, "v":…}` 或完全省略 plane）；
+  - `screw_post` / `rib`：代替 `origin`。
+- 用途：内部件摆放（如「内底面往上 6 mm 放 PCB」「内左壁向内 14 mm 起一条加强筋」），只依赖外壳 bbox 和壁厚参数，改外壳尺寸时内部件随锚点联动。**注意** bbox 是包围盒：`at` 取的是外轮廓 bbox，内壁位置 = 外 bbox + 壁厚偏移（如 `zmin` + `wall_t`）。
+
+#### 1.17 `checks` — 布局 / 间隙 / 干涉校核（顶层可选数组）
+
+```json
+"checks": [
+  { "name": "pcb_inside_body", "type": "bbox_inside", "inner": "PCB", "outer": "Body", "min_clearance": 1.5 },
+  { "name": "battery_pcb_gap_x", "type": "gap", "a": "Battery", "b": "PCB", "axis": "x", "min": 4.0 },
+  { "name": "battery_no_overlap_shell", "type": "no_overlap", "a": "Battery", "b": "Body", "tol_mm3": 0.01 }
+]
+```
+
+所有特征建完后、写盘前执行；结果写入 `model_report.json → checks[]`（每项 `{name, type, ok, value, expected, …}`），任一失败追加 `problems: "check failed: …"` → `ok=false`、`nm_run.py` 退出码 1。
+
+| `type` | 字段 | 判定 |
+| --- | --- | --- |
+| `bbox_inside` | `inner`, `outer`, `min_clearance`(默认 0) | `inner` 的 bbox 六面都落在 `outer` bbox 内，且每面到 `outer` 对应面的距离 ≥ `min_clearance`（**bbox 级**，不是曲面精确间隙；输出 `clearance_mm` 六个值，`value` 为最小值） |
+| `gap` | `a`, `b`, `axis`(x/y/z，默认 z), `min`(默认 0) | 两对象 bbox 在 `axis` 轴上的间隔 ≥ `min`：`max(b.min−a.max, a.min−b.max)`；为负表示在该轴区间重叠（不等于实体干涉）。适合相邻并排件（电池 vs PCB）的间隙断言，不适合"被包在外壳里"的件（其 bbox 必然与外壳 bbox 重叠——用 `bbox_inside`） |
+| `no_overlap` | `a`, `b`, `tol_mm3`(默认 0.01) | 对两个 brep 做布尔交集，交集总体积 ≤ `tol_mm3` 才算通过（真正检验实体是否穿插/干涉）。mesh 对象不支持（报 `error` 且失败）。共面贴合/相切可能不稳定：留 0.2 mm 以上间隙最可靠 |
+
+- 负向测试（故意把电池下移 3 mm）已实测：`battery_inside_body` 与 `battery_no_overlap_shell` 同时失败，模型 `ok=false`、退出码 1。
+- `no_overlap` 的布尔交集对「封闭内腔多壳 brep」（`hollow mode=cavity`）未验证，最好对开口壳/普通实体使用。
+
 ### 输出 `model_report.json`
 
-`{ ok, script, time, config, params{…求值后全部参数}, objects:[{name, kind(brep|mesh), layer, material, material_name, closed, faces, volume_mm3, bbox_min, bbox_max}], bbox_min, bbox_max, problems[], out_3dm, out_3dm_bytes, glb{ok,path,bytes,seconds} }`
+`{ ok, script, time, config, params{…求值后全部参数}, objects:[{name, kind(brep|mesh), layer, material, material_name, closed, faces, volume_mm3, bbox_min, bbox_max}], bbox_min, bbox_max, checks:[{name,type,ok,value,expected,…}](仅当配置了 checks), problems[], out_3dm, out_3dm_bytes, glb{ok,path,bytes,seconds} }`
 
 `problems` 非空即 `ok=false`。`nm_run.py` 退出码 0/1；`nm_model_done.txt` = `OK` 或 `ERR`。
 
