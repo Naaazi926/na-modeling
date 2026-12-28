@@ -23,6 +23,23 @@
 
 ### 特征类型
 
+| `type` | 用途 | 一句话选型 |
+| --- | --- | --- |
+| `revolve` | 平面 `(r,z)` 轮廓绕轴旋转成闭合实体 | 杯/盖/盘/旋钮/圆角壳体等回转件；可带 `frame` 换轴 |
+| `primitive` | 基本体：`box`(±圆角)/`cylinder`/`cone`/`frustum`/`sphere`/`ellipsoid`/`torus` | 方盒机身、圆柱、圆台、球/椭球、圆环；最快最稳 |
+| `extrude` | 平面闭合轮廓拉伸成棱柱/板件 | 圆角矩形面板、跑道形、任意 2D 轮廓；可定向 |
+| `loft` | 多截面放样并封盖 | 瓶体/流线外壳/变截面手柄 |
+| `pipe` | 沿 3D 轨道的等径圆管 | 把手、提手、线缆、圆管件 |
+| `boolean_cut` | 目标与若干刀具做差（兼容旧写法） | 开孔/开座/开槽；刀具可用任意 primitive |
+| `boolean` | 通用布尔 `cut`/`union`/`intersect`（可 consume 工具体） | 凹槽、合并、交集裁形 |
+| `fillet` | 对已有 brep 的边做 rolling-ball 圆角 | 非盒体/少量边；盒体优先 `round_radius` |
+| `pattern` | 线性/圆周/镜像复制 | 按键栅格、环形孔位、对称件 |
+| `knurl_ring` | 直纹滚花闭合四边形网格环 | 滚花旋钮 |
+| `dial_mark` | 表盘定向薄盒标记 | 指示条/刻度线 |
+| `note` | 仅写日志 | 设计备注 |
+
+> 模板：`templates/model.general.example.json`（22 对象，覆盖全部新特征）、`templates/model.coverage.example.json`（13 对象，覆盖边界分支）。
+
 #### 1.1 `revolve` — 平面轮廓绕轴旋转成闭合实体
 
 ```json
@@ -54,8 +71,8 @@
 ```
 
 - `target`：已有 brep 对象名（必须已由前面的 `revolve`/`dial_mark` 生成）；结果替换该对象几何，名称/图层/材质不变。
-- 圆柱：`origin` 底面中心，沿 `axis` 方向延伸 `height`，半径 `radius`。**起点放在目标表面之外 0.5–1 mm、高度 = 外伸量 + 切入深度**，可避免共面布尔失败。
-- 仅支持 `shape: "cylinder"`；布尔失败会抛错（`boolean_cut failed`）。
+- 默认 `shape: "cylinder"`：`origin` 底面中心，沿 `axis` 方向延伸 `height`，半径 `radius`。**起点放在目标表面之外 0.5–1 mm、高度 = 外伸量 + 切入深度**，可避免共面布尔失败。
+- `cutters[]` 也可以是任意 `primitive` 规格（`box` / `cone` / `sphere` / `ellipsoid` / `torus`，字段同 1.5）；更通用的多重布尔/并集/交集用 `boolean`（1.9）。布尔失败会抛错。
 
 #### 1.3 `knurl_ring` — 直纹滚花圈（闭合四边形网格环）
 
@@ -82,7 +99,112 @@
 - 在垂直于 `axis` 的「表盘」上：`angle_deg = 0` 指向世界 +Z 在表盘面上的投影（12 点位），**顺时针为正**；`r0→r1` 沿该方向；`width` 为横向宽度；`t0→t1` 沿 `axis`（相对 `origin`）的起止。
 - 生成闭合 6 面 brep。`t0` 取 `t_front - 0.02` 让标记略微嵌入盘面避免浮空。
 
-#### 1.5 `note` / `comment`
+#### 1.5 `primitive` — 基本体（box / cylinder / cone / sphere / ellipsoid / torus）
+
+```json
+{ "type": "primitive", "name": "Base_Box", "layer": "01 Shell", "material": "M-01",
+  "shape": "box", "center": [0, 0, "base_h / 2"], "size": [160, 80, 10], "round_radius": 2.5 }
+{ "type": "primitive", "name": "Lid", "layer": "01 Shell", "material": "M-01",
+  "shape": "ellipsoid", "center": [0, 0, 40], "radii": [20, 16, 14] }
+```
+
+需要 `name/layer/material`。所有数值字段都可以写表达式。方向用可选 `axis`（局部 +Z，默认世界 Z）+ `x_hint`（局部 +X 提示，默认 [1,0,0]）。
+
+| `shape` | 字段 | 说明 |
+| --- | --- | --- |
+| `box` | `center`(默认 [0,0,0])、`size: [dx,dy,dz]`（全尺寸）、`round_radius`(默认 0)、可选 `axis/x_hint` | 以 `center` 为中心的定向盒；`round_radius>0` 时对所有边做 rolling-ball 圆角（要求结果闭合且 bbox 不异常，否则报错 `fillet produced a non-solid result` / `changed bbox unexpectedly`；建议圆角半径 ≤ 最短边 × 0.25 且 < 最短边的一半，超限请改用 `extrude` + `rounded_rect`） |
+| `cylinder` | `origin`(底面中心，默认 0)、`axis`(默认 [0,0,1])、`radius`、`height` | 沿 `axis` 从 `origin` 拉伸 `height` |
+| `cone` / `frustum` | `origin`、`axis`、`r_bottom`、`r_top`(默认 0=尖锥)、`height` | 圆台/圆锥/等价圆柱 |
+| `sphere` | `center`、`radius` | 球 |
+| `ellipsoid` | `center`、`radii: [rx,ry,rz]`、可选 `axis/x_hint` | 椭球；r 为局部三轴半轴 |
+| `torus` | `center`、`axis`、`major_radius`（或 `radius`）、`minor_radius` | 圆环；major 为环中心线半径，minor 为管半径 |
+
+#### 1.6 `extrude` — 平面闭合轮廓拉伸
+
+```json
+{ "type": "extrude", "name": "Body_Shell", "layer": "01 Shell", "material": "M-01",
+  "plane": { "origin": [0, 0, "base_h"], "u": [1, 0, 0], "v": [0, 1, 0] },
+  "profile": { "shape": "rounded_rect", "width": 76, "height": 56, "radius": 8, "center": [-36, 0] },
+  "vector": [0, 0, 44] }
+```
+
+- `plane`：`origin`（默认 [0,0,0]）、`u`、`v`（默认 [1,0,0]/[0,1,0]，表达式可）；正交化后法向 = u×v。省略 = 世界 XY 平面。
+- `profile`（闭合二维轮廓，坐标为平面内的 `[u,v]`）：
+  - `{"shape":"rounded_rect", "width":w, "height":h, "radius":r, "center":[cu,cv]}` → 四角圆角矩形（r 自动夹到 min(w,h)/2−ε）
+  - `{"shape":"circle", "radius":r, "center":[cu,cv]}`
+  - `{"shape":"ellipse", "radii":[ru,rv], "center":[cu,cv]}`
+  - 或通用 `{"start":[u,v], "segments":[line/arc+bulge/interp/ellipse …]}`（与 revolve 轮廓同一语法）
+- `vector` 必须相对平面有法向分量（如 XY 平面沿 Z 拉伸；沿 X 拉伸则把轮廓放在 YZ 平面）。若向量落在轮廓平面内，Rhino 会生成零厚度的平面片，被自检报 `not closed/solid`。
+- 拉伸：`vector:[dx,dy,dz]` 直接给向量；或给 `height`（沿平面法向，或再给 `dir` 指定方向）。结果为两端封盖的闭合实体。
+
+#### 1.7 `loft` — 多截面放样
+
+```json
+{ "type": "loft", "name": "Loft_Vase", "layer": "05 Soft", "material": "M-05",
+  "sections": [
+    { "plane": { "origin": [40, -22, 10], "u": [1,0,0], "v": [0,1,0] }, "profile": { "shape": "circle", "radius": 8 } },
+    { "plane": { "origin": [40, -22, 30] }, "profile": { "shape": "circle", "radius": 10 } },
+    { "plane": { "origin": [40, -22, 52] }, "profile": { "shape": "circle", "radius": 6 } } ],
+  "closed": false, "loft_type": "normal" }
+```
+
+- 每节 `plane`（可省略 u/v 用默认）+ `profile`（同 1.6 全部轮廓形态）；至少 2 节。
+- `closed: true` → 放样方向首尾闭合（如 2 个圆可成纺锤/球状）；默认 false。
+- `loft_type`: `normal`（默认）/`loose`/`tight`/`straight`。结果取最大的一块并自动封盖平面端（`CapPlanarHoles`），要求闭合固体。
+- `closed: true` 时端部为闭合光顺过渡，可能略微超出首末截面（实测 0–24 mm 截面在端部超调 ≈0.02 mm）；需要精确端面高度时用 `closed: false`。
+
+#### 1.8 `pipe` — 圆管（把手/线缆/提手）
+
+```json
+{ "type": "pipe", "name": "Handle_Pipe", "layer": "02 Dark", "material": "M-02",
+  "rail": [[-72,0,44], [-84,0,45], [-90,0,56], [-84,0,68], [-72,0,70]],
+  "radius": 3.0, "interp": true, "cap": "round" }
+```
+
+- `rail`：≥2 个 3D 点；`interp: true`（默认，≥3 点用三次插值样条）或 `false`（折线）。
+- `radius` 常数；`cap`: `round`（默认）/`flat`/`none`。`round`/`flat` 生成闭合实体，`none` 两端开口（无法通过闭合验收）。
+- Rhino 9 可用签名：`Brep.CreatePipe(rail, radius, False, PipeCapMode, True, tol, 1°)`。
+
+#### 1.9 `boolean` — 通用布尔（cut / union / intersect）
+
+```json
+{ "type": "boolean", "op": "union", "target": "Union_A",
+  "tools": [ { "ref": "Union_B" } ], "consume": true }
+{ "type": "boolean", "op": "cut", "target": "Body_Shell",
+  "tools": [ { "shape": "box", "center": [-50,-29,36], "size": [40,8,22] } ] }
+```
+
+- `op`: `cut`（差）/`union`（并）/`intersect`（交）。`target` 必须是已有 brep 对象；结果替换 target 几何，保留名称/图层/材质。
+- `tools[]`：`{"ref":"ObjectName"}`（取已有对象副本参与运算）或一条 `primitive` 规格（`shape` + 对应字段，见 1.5；无需 layer/material/name）。
+- `consume: true`：运算成功后把 `ref` 引用的辅助对象从最终文档移除（例如临时工具体）；默认 false。
+- 失败时报 `boolean <op> failed for <target>`；保证工具体与目标**有体积重叠**且无共面贴合。`union`/`intersect` 若工具体与目标完全不相交，Rhino 可能返回多块，库只保留体积最大的一块——并集件务必保证重叠。
+- 所有工具都直接由 `primitive`/`revolve` 等生成的**闭合 brep**；`cut` 多刀具可一次给多个。
+
+#### 1.10 `fillet` — 圆角（对已有 brep 的边）
+
+```json
+{ "type": "fillet", "target": "Charm_Box", "radius": 2.0, "edges": "all" }
+```
+
+- `edges`: `"all"`（默认，全部边）或边索引数组 `[0,2,5]`；`radius` 常数。
+- 用 Rhino rolling-ball fillet；库会校验结果闭合、体积>0、bbox 与原件差 ≤1 mm，否则抛明确错误（`fillet failed` / `non-solid result` / `changed bbox unexpectedly`）。
+- **盒体圆角优先用 `primitive.box.round_radius` 或 `extrude` + `rounded_rect`**（更稳）；`fillet` 适合非盒体（如异形/布尔后）或需要的少量边。
+
+#### 1.11 `pattern` — 阵列 / 镜像
+
+```json
+{ "type": "pattern", "source": "Knob_A", "mode": "linear", "axis": [1,0,0], "step": 6.0, "count": 3, "name_pattern": "Knob_A_%02d" }
+{ "type": "pattern", "source": "Bolt_A", "mode": "circular", "center": [40,-22,"base_h"], "axis": [0,0,1], "count": 6, "angle_deg": 360.0, "name_pattern": "Bolt_A_%02d" }
+{ "type": "pattern", "source": "Charm_Box", "mode": "mirror", "plane_origin": [0,0,0], "plane_normal": [1,0,0], "copy_name": "Charm_Box_Mirror" }
+```
+
+- `source`：已有对象（brep 或 mesh 皆可）；副本继承 source 的图层/材质/颜色，几何复制后做变换；镜像副本自动翻转回外法向。
+- `mode: "linear"`：`axis`(默认 [1,0,0])、`step`、`count`（**总数，含 source**）→ 生成第 2..count 份，名字用 `name_pattern`（`%` 格式化，默认 `<source>_%02d`）。
+- `mode: "circular"`：`center`(默认 [0,0,0])、`axis`(默认 [0,0,1])、`count`（总数，含 source）、`angle_deg`(默认 360)。满 360° 时步距 = 360/count；不足 360° 时步距 = angle_deg/(count−1)（首尾落在起止角）。
+- `mode: "mirror"`：`plane_origin`、`plane_normal` → 生成 1 个镜像副本，命名 `copy_name`（默认 `<source>_mirror`）。
+- pattern 本身不产生同名对象；`name` 仅作日志标签。名字冲突会报错。
+
+#### 1.12 `note` / `comment`
 
 `{"type": "note", "text": "…"}`：仅写日志，不产生几何。
 

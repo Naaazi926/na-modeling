@@ -19,6 +19,21 @@
 | 椭圆/样条旋转后出现一圈折面 | 采样点太少或直接用折线 | `ellipse` 段内部把采样点再拟合为三次 NURBS；采样 `n=24–32` |
 | 自由肩部过渡生硬 | 控制点太少 | `interp` 给 6–8 个沿曲线分布的 `[r,z]`，终点落在椭圆/相邻段端点上 |
 
+## A2. 通用几何内核（v0.2：primitive / extrude / loft / pipe / fillet / pattern / boolean）
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| `Brep.CreatePipe` 报「takes … arguments」或返回空 | Rhino 9 只认 7 参签名 | 用 `CreatePipe(rail, radius, False, PipeCapMode, True, tol, math.radians(1.0))`（6 参、8 参均失败，已实测） |
+| 椭球做出来不是闭合体 / 缩放报错 | 对球面直接非均匀缩放不稳 | 用 `Sphere(Origin,1).ToNurbsSurface().ToBrep()` → `Transform.Scale(WorldXY, rx, ry, rz)` → `PlaneToPlane` 定向（库 `make_primitive` 已封装） |
+| 放样返回 open shell，体积是负数，误判成最小块 | `CreateFromLoft` 先给未封盖曲面，且朝向可能反 | 选块时比较 `abs(volume)`；`normalize_brep` 用 `CapPlanarHoles(tol)` 封盖再翻正；`closed: true` 端部可能超调约 0.02 mm |
+| `CreateFilletEdges` 报 `expected IEnumerable[float], got float` 或参数个数错 | 6 参重载不存在；第 3/4 个参数都要 `Double[]`（两数组），边索引是 `Int32[]` | 传 `System.Array[Int32](idx)` 与 `System.Array[Double]([r]*len(idx))` 两个半径数组，7 参调用 |
+| 圆角半径稍大就返回非实体，或 bbox 突然跳到 70 mm | Rhino rolling-ball 在半径接近短边一半时会出坏结果（160×80×10 盒 r=2.5 正常，r=3 坏） | 库校验 `IsSolid`、`volume>0` 且 bbox 与原件差 ≤1 mm，不满足直接抛错；半径取 ≤ 最短边×0.25；盒体优先 `rounded_rect` 拉伸 |
+| 平面 `origin/u/v` 里写参数名报 `invalid literal for float(): base_h` | `plane_from_spec` 只做 float 转换，不求值表达式 | 先走 `L.env_plane_spec(spec, env)` 用 `env.vec` 求值，再 `plane_from_spec`（`nm_model.py` 的 extrude/loft 已处理） |
+| 拉伸出来是零厚度平面片 / 自检报 `not closed/solid` | 拉伸向量落在轮廓平面内（如 XY 平面轮廓沿 X 拉） | 拉伸方向必须有平面法向分量：沿 X 拉就把轮廓放到 YZ 平面（`u=[0,1,0], v=[0,0,1]` 法向 = +X） |
+| 镜像副本体积为负、自检 `non-positive volume` | 镜像变换是左手系，翻转了 brep/mesh 朝向 | `pattern` 生成副本后调 `L.ensure_outward`（brep `Flip()` / mesh `Flip(True,True,True)` + 重算法线），已验证盒体与滚花网格 |
+| 布尔并集/交集只留下来一块 | 工具体与目标不相交时 Rhino 返回多块，`_largest_solid` 只保留最大块 | 保证工具体与目标有体积重叠；需要保留多块时拆成多次 `boolean` |
+| 外部 Python 3 `py_compile` 报 `rg.PipeCapMode.None` 处 SyntaxError | `None` 是 Py3 关键字，不能作属性名；IronPython 2.7 里合法 | 用 `getattr(rg.PipeCapMode, 'None')`；仓库脚本已改，可整体 `py_compile` |
+
 ## B. 视图取景（`nm_view.py`）
 
 | 现象 | 原因 | 处理 |

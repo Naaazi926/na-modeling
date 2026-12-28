@@ -1,6 +1,6 @@
 ---
 name: Na建模
-description: "草图 → 参数化 Rhino 外观模型 → 轮廓校核流水线：读草图并建立 px→比例→mm 证据链（不编造尺寸）→ 写参数化特征树 JSON（旋转体/布尔切孔/滚花圈/指示条）→ 无头 Rhino 自动建模导出 3dm+GLB → 探针自动取景出多角度预览/渲染图 → 与草图及参考渲染做轮廓叠加、IoU 与尺寸对比，输出读图档案、建模方案、误差日志与对比板。当用户提到看草图建模、产品草图转 3D、读图建模、参数化建模、Rhino 自动建模、轮廓比对/叠加校核、/na-modeling，或想复用手绘草图→Rhino 建模流水线时使用。"
+description: "草图 → 参数化 Rhino 外观模型 → 轮廓校核流水线：读草图并建立 px→比例→mm 证据链（不编造尺寸）→ 写参数化特征树 JSON（旋转体/基本体/拉伸/放样/圆管/布尔/圆角/阵列/滚花圈/指示条）→ 无头 Rhino 自动建模导出 3dm+GLB → 探针自动取景出多角度预览/渲染图 → 与草图及参考渲染做轮廓叠加、IoU 与尺寸对比，输出读图档案、建模方案、误差日志与对比板。当用户提到看草图建模、产品草图转 3D、读图建模、参数化建模、Rhino 自动建模、轮廓比对/叠加校核、/na-modeling，或想复用手绘草图→Rhino 建模流水线时使用。"
 ---
 
 # 草图 → Rhino 参数化建模流水线
@@ -27,7 +27,7 @@ compare.json ─ nm_compare.py ──► overlay_front.png + side_by_side.png + 
 - 已有 `model.json`，只需要重跑建模、重出视图或重做轮廓校核。
 - 想复用手绘草图→Rhino 的流水线（脚本在 `scripts/`，配置样例在 `templates/`）。
 
-不适用：有机曲面/角色/雕刻类（应以细分/NURBS 手工建模为主）、建筑大场景、需要内部结构/装配/工程图的详细设计。
+适用范围：硬表面产品外观（回转体、方盒、板件、放样壳、管件及其组合）可自动参数化建模；有机雕塑、软体布料、自由曲面补面等需手工/其它工具。能力边界见 `references/cookbook.md`；内部结构（内部件摆放与结构生成）能力见 cookbook 与版本记录。
 
 ## 技能约定
 
@@ -54,7 +54,7 @@ $S  = '<skill>\scripts'                              # 本技能 scripts 目录
 & $py "$S\nm_compare.py" --config "$W\scripts\compare.json"
 ```
 
-> 模板：`templates/model.example.json`（可直接跑通的最小特征树）、`templates/views.example.json`、`templates/compare.example.json`。
+> 模板：`templates/model.example.json`（可直接跑通的最小回转体特征树）、`templates/model.general.example.json`（22 对象，覆盖全部 v0.2 特征）、`templates/model.coverage.example.json`（13 对象，覆盖边界分支）、`templates/views.example.json`、`templates/compare.example.json`、`templates/board.example.json`。
 
 ## 工作流
 
@@ -69,9 +69,18 @@ $S  = '<skill>\scripts'                              # 本技能 scripts 目录
 ### M1 参数与特征树 → `model.json`
 
 - 先主参数（`R, H, z_seam, r_b, Hd, r_bore, knob_z …`），再派生表达式（`r_flat = R - r_b`、`z_cap_base = H - Hd`、旋钮法线 `knob_cphi/knob_sphi/knob_r`、肩部交点…）。
-- 特征选型：回转壳体/盖/盘 → `revolve`（`line` / `arc`+`bulge` / `interp` / `ellipse`，可带 `frame` 换局部轴）；曲面开孔/座 → `boolean_cut`（圆柱，沿局部法线，起点离表面 0.6 mm）；滚花圈 → `knurl_ring`；刻度/指示条 → `dial_mark`。
+- 特征选型（原型分类与配方见 `references/cookbook.md`，字段见 `references/config-schema.md`）：
+  - 回转壳体/盖/盘/旋钮 → `revolve`（`line` / `arc`+`bulge` / `interp` / `ellipse`，可带 `frame` 换局部轴）；
+  - 方盒机身/圆柱/圆台/锥/球/椭球/圆环 → `primitive`（盒 `round_radius` 整体圆角）；
+  - 圆角矩形面板/板件/任意 2D 轮廓 → `extrude`（`rounded_rect`/`circle`/`ellipse`/通用段）；
+  - 瓶体/流线变截面 → `loft`（多截面放样+封盖，`closed` 可选）；
+  - 把手/线缆/圆管 → `pipe`；
+  - 开孔/开座/开槽 → `boolean_cut`（圆柱或任意 primitive 刀具）或 `boolean`（`cut`/`union`/`intersect`，可 `consume`）；
+  - 圆角 → 盒体优先 `round_radius`/`rounded_rect`，少量边或非盒体用 `fillet`；
+  - 重复/对称件 → `pattern`（`linear`/`circular`/`mirror`）；
+  - 滚花圈 → `knurl_ring`；刻度/指示条 → `dial_mark`。
 - 分层（渲染分区 + hex）、材质（`M-0x` + 建议 roughness/metallic）、对象命名、`expected` 断言（对象清单 + bbox + 容差）。
-- 完整字段见 `references/config-schema.md`；最小可跑样例见 `templates/model.example.json`。
+- 完整字段见 `references/config-schema.md`；最小可跑样例见 `templates/model.example.json`，全特征样例见 `templates/model.general.example.json`。
 
 ### M2 建模 → `.3dm` + `.glb` + `model_report.json`
 
@@ -136,15 +145,22 @@ $S  = '<skill>\scripts'                              # 本技能 scripts 目录
 | --- | --- |
 | `references/workflow.md` | 五步执行手册、每步自检、交付结构与检查清单 |
 | `references/sketch-reading.md` | 读图与量测手册：锚点、轮廓提取、虚线剔除、接缝/圆角/旋钮量法、三源对照与标签用法 |
-| `references/config-schema.md` | `model.json`（全部特征与轮廓段类型）、`views.json`、`compare.json`、报告字段 |
-| `references/gotchas.md` | Rhino/IronPython 坑、ViewCapture 取景、PNG 无 PIL、PowerShell/编码、命名交接（Na渲染） |
+| `references/config-schema.md` | `model.json`（全部特征与轮廓段类型）、`views.json`、`compare.json`、`board.json`、报告字段 |
+| `references/cookbook.md` | 原型→特征选型表、常用配方、能力边界、接新草图的训练协议、版本记录 |
+| `references/gotchas.md` | Rhino/IronPython 坑、通用内核与圆角/放样/圆管 API 坑、ViewCapture 取景、PNG 无 PIL、PowerShell/编码、命名交接（Na渲染） |
+
+## 能力边界与训练协议
+
+- 自动建模覆盖（v0.2）：回转体、基本体、拉伸、放样、圆管、布尔、圆角、阵列、滚花、指示条；不支持的可查 `references/cookbook.md` 第 3 节，交付时如实说明。
+- 接新草图固定循环：M0 读图 → 原型分类（cookbook 第 1 节）→ 试建 → 若缺特征：补 builder + dispatch + 测试模板/边界配置 + gotchas/schema 文档 → 三模板（example / general / coverage）与 Case-01 回归 → 版本记录 → 推送仓库并同步已安装副本。
+- 每次交付都要说清：哪些是草图量测、哪些是 `[作者决定]` 折中/假设、哪些未建或超出当前边界。
 
 ## 脚本清单（`scripts/`）
 
 | 文件 | 运行位置 | 作用 |
 | --- | --- | --- |
 | `nm_run.py` | 外部 Python | 无头启动 Rhino 执行 `nm_model.py` / `nm_view.py`，等待 `*_done.txt`，返回日志与退出码 |
-| `nm_rhino_lib.py` | Rhino 内 | 公共库：参数表达式求值、轮廓/旋转体、布尔、滚花网格、指示条盒、图层/材质、3dm 写盘、GLB 导出、日志/完成标记 |
+| `nm_rhino_lib.py` | Rhino 内 | 公共库：表达式求值、轮廓/旋转体、基本体、拉伸、放样、圆管、布尔、圆角、阵列变换、滚花网格、指示条盒、图层/材质、3dm 写盘、GLB 导出、日志/完成标记 |
 | `nm_model.py` | Rhino 内 | 解释 `model.json` 特征树 → 建对象 → 自检 → `model_out.3dm + model.glb + model_report.json` |
 | `nm_view.py` | Rhino 内 | 解释 `views.json`：显示模式/投影/相机/探针自动取景 → PNG + `views_report.json` |
 | `nm_compare.py` | 外部 Python (+numpy) | 纯 numpy PNG 编解码；草图轮廓/接缝/旋钮圆拟合；模型轮廓分轴标定；叠加图、并排图、IoU/半宽误差、`compare_report.json` |

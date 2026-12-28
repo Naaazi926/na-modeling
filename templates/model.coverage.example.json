@@ -1,0 +1,99 @@
+{
+  "_comment": "Na建模 template: coverage / regression config. Exercises the branches not hit by model.general.example.json: sharp cone tip, circle extrusion on a vertical plane, rounded_rect height+dir extrusion, closed loft, partial-angle circular pattern, flat-cap polyline pipe, 2-point pipe, box cutter via boolean_cut, mirrored mesh (knurl) with outward flip. 13 closed objects, bbox [-10,-25,-5]..[118,22,24.02] mm. Units mm, Z up, front = -Y.",
+  "work_dir": "C:/nm_work/coverage",
+  "out_3dm": "model_out.3dm",
+  "export_glb": false,
+  "tolerance": 0.01,
+  "params": {},
+  "layers": [
+    { "name": "01 Shell", "hex": "#E3E6EA" },
+    { "name": "02 Dark", "hex": "#30343B" }
+  ],
+  "materials": {
+    "M-01": { "name": "M-01 Shell", "hex": "#ECEEF1", "roughness": 0.4, "metallic": 0.0 },
+    "M-02": { "name": "M-02 Dark", "hex": "#2C3037", "roughness": 0.7, "metallic": 0.0 }
+  },
+  "features": [
+    {
+      "type": "primitive", "name": "Cone_Sharp", "layer": "01 Shell", "material": "M-01",
+      "shape": "cone", "origin": [0.0, 0.0, 0.0], "axis": [0, 0, 1],
+      "r_bottom": 10.0, "r_top": 0.0, "height": 15.0
+    },
+    {
+      "type": "extrude", "name": "Extrude_Vert", "layer": "01 Shell", "material": "M-01",
+      "plane": { "origin": [20.0, 0.0, 0.0], "u": [0, 1, 0], "v": [0, 0, 1] },
+      "profile": { "shape": "circle", "radius": 5.0, "center": [0.0, 0.0] },
+      "vector": [12.0, 0.0, 0.0]
+    },
+    {
+      "type": "primitive", "name": "Box_Target", "layer": "01 Shell", "material": "M-01",
+      "shape": "box", "center": [40.0, 0.0, 5.0], "size": [20.0, 16.0, 10.0]
+    },
+    {
+      "type": "boolean_cut", "target": "Box_Target",
+      "cutters": [ { "shape": "box", "center": [46.0, 0.0, 5.0], "size": [12.0, 6.0, 12.0] } ]
+    },
+    {
+      "type": "extrude", "name": "Ellipse_Plate", "layer": "01 Shell", "material": "M-01",
+      "plane": { "origin": [60.0, 0.0, 0.0], "u": [0, 1, 0], "v": [1, 0, 0] },
+      "profile": { "shape": "ellipse", "radii": [12.0, 7.0], "center": [0.0, 0.0] },
+      "height": 4.0
+    },
+    {
+      "type": "loft", "name": "Loft_Closed", "layer": "01 Shell", "material": "M-01",
+      "closed": true,
+      "sections": [
+        { "plane": { "origin": [90.0, 0.0, 0.0] }, "profile": { "shape": "circle", "radius": 5.0 } },
+        { "plane": { "origin": [90.0, 0.0, 12.0] }, "profile": { "shape": "circle", "radius": 9.0 } },
+        { "plane": { "origin": [90.0, 0.0, 24.0] }, "profile": { "shape": "circle", "radius": 5.0 } }
+      ]
+    },
+    {
+      "type": "primitive", "name": "Bolt_Partial", "layer": "02 Dark", "material": "M-02",
+      "shape": "cylinder", "origin": [116.0, 0.0, 0.0], "axis": [0, 0, 1],
+      "radius": 2.0, "height": 6.0
+    },
+    {
+      "type": "pattern", "source": "Bolt_Partial", "mode": "circular",
+      "center": [110.0, 0.0, 0.0], "axis": [0, 0, 1], "count": 3, "angle_deg": 180.0,
+      "name_pattern": "Bolt_Partial_%02d"
+    },
+    {
+      "type": "knurl_ring", "name": "Knurl_A", "layer": "02 Dark", "material": "M-02",
+      "origin": [0.0, 0.0, 0.0], "axis": [0, 0, 1],
+      "t0": 0.0, "t1": 4.0, "r_out": 9.0, "r_root": 8.7, "r_inner": 8.0,
+      "flutes": 20, "land_frac": 0.42, "ramp_frac": 0.17, "end_chamfer": 0.07
+    },
+    {
+      "type": "pattern", "source": "Knurl_A", "mode": "mirror",
+      "plane_origin": [0.0, 0.0, 0.0], "plane_normal": [0, 1, 0],
+      "copy_name": "Knurl_A_Mirror"
+    },
+    {
+      "type": "pipe", "name": "Pipe_Flat", "layer": "02 Dark", "material": "M-02",
+      "rail": [[0.0, 20.0, 0.0], [0.0, 20.0, 10.0], [5.0, 20.0, 20.0]],
+      "radius": 1.5, "interp": false, "cap": "flat"
+    },
+    {
+      "type": "pipe", "name": "Pipe_Round_Line", "layer": "02 Dark", "material": "M-02",
+      "rail": [[20.0, 20.0, 0.0], [20.0, 20.0, 12.0]],
+      "radius": 2.0, "interp": true, "cap": "round"
+    },
+    {
+      "type": "extrude", "name": "Extrude_Dir", "layer": "01 Shell", "material": "M-01",
+      "plane": { "origin": [0.0, -20.0, 0.0], "u": [0, 1, 0], "v": [0, 0, 1] },
+      "profile": { "shape": "rounded_rect", "width": 10.0, "height": 6.0, "radius": 2.0, "center": [0.0, 0.0] },
+      "height": 8.0, "dir": [1.0, 0.0, 0.0]
+    }
+  ],
+  "expected": {
+    "objects": [
+      "Cone_Sharp", "Extrude_Vert", "Box_Target", "Ellipse_Plate", "Loft_Closed",
+      "Bolt_Partial", "Bolt_Partial_02", "Bolt_Partial_03", "Knurl_A", "Knurl_A_Mirror",
+      "Pipe_Flat", "Pipe_Round_Line", "Extrude_Dir"
+    ],
+    "bbox_min": [-10.0, -25.0, -5.0],
+    "bbox_max": [118.0, 22.0, 24.1],
+    "bbox_tol": 0.15
+  }
+}

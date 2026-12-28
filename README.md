@@ -41,14 +41,17 @@ na-modeling/
 │   ├── workflow.md               # 五步执行手册 + 每步自检 + 交付结构 + 检查清单
 │   ├── sketch-reading.md         # 读图与量测手册（锚点、轮廓、虚线剔除、接缝、圆拟合）
 │   ├── config-schema.md          # model.json / views.json / compare.json / board.json 字段
-│   └── gotchas.md                # Rhino/IronPython、ViewCapture、PNG 无 PIL、PowerShell 编码等踩坑
+│   ├── cookbook.md               # 原型→特征选型、常用配方、能力边界、训练协议、版本记录
+│   └── gotchas.md                # Rhino/IronPython、通用内核 API、ViewCapture、PNG 无 PIL、PowerShell 编码等踩坑
 ├── templates/
-│   ├── model.example.json        # 可跑通的最小参数化特征树
+│   ├── model.example.json        # 可跑通的最小回转体特征树（5 对象）
+│   ├── model.general.example.json # 通用内核全特征样例（22 对象）
+│   ├── model.coverage.example.json # 边界分支覆盖样例（13 对象）
 │   ├── views.example.json        # 类正交 + 透视 + 特写
 │   ├── compare.example.json      # 草图/模型/参考图比对配置
 │   └── board.example.json        # 对比板配置（可选）
 └── scripts/
-    ├── nm_rhino_lib.py           # Rhino 侧公共库（表达式/轮廓/布尔/滚花/指示条/图层/材质/导出）
+    ├── nm_rhino_lib.py           # Rhino 侧公共库（表达式/轮廓/基本体/拉伸/放样/圆管/布尔/圆角/阵列/滚花/指示条/导出）
     ├── nm_model.py               # 阶段 M2：解释 model.json 特征树 → 建模 + 自检 + 导出
     ├── nm_view.py                # 阶段 M3：解释 views.json → 探针自动取景出图
     ├── nm_run.py                 # 外部驱动：无头启动 Rhino 并等待 done 标记
@@ -103,14 +106,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$S\make_board.ps1" `
   -ConfigPath "$W\scripts\board.json" -OutPath "D:\deliver\对比板.png"
 ```
 
-> 模板 `templates/model.example.json` 可直接跑通（5 对象闭合、`bbox [-36,-40.117,0]..[36,36,119.2]`、`problems=[]`）。
+> 模板 `templates/model.example.json` 可直接跑通（5 对象闭合、`bbox [-36,-40.117,0]..[36,36,119.2]`、`problems=[]`）；`templates/model.general.example.json`（22 对象）与 `templates/model.coverage.example.json`（13 对象）是 v0.2 全特征/边界回归模板，改好 `work_dir` 即可跑。
 > `nm_run.py` 会在无头 Rhino 进程里执行脚本；退出码 0 表示 `done=OK`，否则读 `work/nm_<stem>_log.txt` 末尾 traceback。
 
 ## 三份配置速览
 
 | 配置 | 驱动脚本 | 关键字段 | 输出 |
 | --- | --- | --- | --- |
-| `model.json` | `nm_model.py`（Rhino 内） | `params`（主参数 + 表达式）、`layers`、`materials`（`M-01…`）、`features`（`revolve` / `boolean_cut` / `knurl_ring` / `dial_mark` / `note`）、`expected` | `model_out.3dm`、`model.glb`、`model_report.json` |
+| `model.json` | `nm_model.py`（Rhino 内） | `params`（主参数 + 表达式）、`layers`、`materials`（`M-01…`）、`features`（`revolve` / `primitive` / `extrude` / `loft` / `pipe` / `boolean_cut` / `boolean` / `fillet` / `pattern` / `knurl_ring` / `dial_mark` / `note`）、`expected` | `model_out.3dm`、`model.glb`、`model_report.json` |
 | `views.json` | `nm_view.py`（Rhino 内） | `views[]`：`display_mode`、`projection`、`camera/target/lens`、`width/height`、`fit`（探针自动取景） | `<name>.png` × N、`views_report.json` |
 | `compare.json` | `nm_compare.py`（外部 Python） | `sketch{path,crop,x_range,thr,known_width_mm}`、`model{front,height_mm,width_mm,params_json}`、`extras[]` | `overlay_front.png`、`side_by_side.png`、`compare_report.json` |
 | `board.json` | `make_board.ps1`（可选） | `title`、`subtitle`、`cards[]`、`metrics[]`、`footer` | `对比板.png` |
@@ -120,12 +123,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$S\make_board.ps1" `
 ## 建模能力（`model.json → features`）
 
 - **`revolve`**：平面 `(r, z)` 轮廓绕轴旋转成闭合 B-rep。轮廓段支持 `line`、`arc`（`bulge`）、`interp`（三次 NURBS）、`ellipse`（采样后拟合 NURBS，无折面）；可带 `frame` 把对象放到任意位置/轴向（如随底部圆角法线上仰的旋钮）。
-- **`boolean_cut`**：沿局部法线的圆柱布尔差，在曲面上开孔 / 开座（起点离表面 0.6 mm 避免共面失败）。
+- **`primitive`**：基本体 `box`（支持 `round_radius` 整体圆角 + 任意轴向）、`cylinder`、`cone`/`frustum`、`sphere`、`ellipsoid`（NURBS 球三轴缩放）、`torus`。
+- **`extrude`**：任意平面上的闭合轮廓拉伸成棱柱/板件；轮廓支持 `rounded_rect` / `circle` / `ellipse` 快捷形态或与 `revolve` 相同的通用段语法；`vector` 或 `height`(+`dir`) 定方向。
+- **`loft`**：多截面放样（`circle`/`ellipse`/`rounded_rect`/通用段），自动封盖成闭合实体；支持 `closed`（首尾闭合）与 `loft_type`。
+- **`pipe`**：等径圆管沿 3D 轨道（三次插值样条或折线），`cap: round/flat` 为闭合实体，适合把手、提手、线缆。
+- **`boolean_cut`**：目标与刀具的差集；刀具可为圆柱或任意 `primitive`（box/cone/sphere/ellipsoid/torus）。
+- **`boolean`**：通用布尔 `cut` / `union` / `intersect`；`tools` 可引用已有对象或内联 primitive 规格，`consume: true` 移除辅助工具体。
+- **`fillet`**：对已有 brep 的边（`"all"` 或索引数组）做 rolling-ball 圆角；库校验闭合、体积与 bbox（半径建议 ≤ 最短边×0.25，盒体优先 `round_radius`）。
+- **`pattern`**：`linear`（轴向等距）/ `circular`（整圈或部分角度）/ `mirror`（镜像）；源对象可为 brep 或 mesh，副本继承图层/材质，镜像自动翻正外法向。
 - **`knurl_ring`**：直纹滚花闭合四边形网格环（齿数、齿顶/齿根/内半径、平台/斜坡占比、端部倒角）。
 - **`dial_mark`**：表盘上的定向薄盒标记（径向起止、宽度、沿法线起止、角度）。
 - **`note`**：只写日志不产几何。
 
-参数支持表达式（引用前序参数 + `sqrt/sin/cos/tan/asin/acos/atan/atan2/radians/degrees/pi/abs/min/max/pow/round`），改主参数自动联动。图层 = 渲染分区（带 hex 显示色），材质名 `M-01…` 可直接交给 **Na渲染** 的 `look.json` 按 key 重建 PBR 材质。
+选型与配方见 `references/cookbook.md`，全部字段见 `references/config-schema.md`。参数支持表达式（引用前序参数 + `sqrt/sin/cos/tan/asin/acos/atan/atan2/radians/degrees/pi/abs/min/max/pow/round`），改主参数自动联动。图层 = 渲染分区（带 hex 显示色），材质名 `M-01…` 可直接交给 **Na渲染** 的 `look.json` 按 key 重建 PBR 材质。
 
 ## 校核口径与验收
 
@@ -148,6 +158,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$S\make_board.ps1" `
 ## 验证案例
 
 - **Case-01 胶囊加湿器**（草图 sheet 第 3 列）：5 个对象（4 B-rep + 1 闭合滚花网格），整体 bbox `[-42.0,-47.102,0.0]..[42.0,42.0,163.95]` mm；7 张视图全部出图成功；轮廓 **IoU 0.9907**、半宽 RMSE **0.371 mm（0.88%·R，R=42）**、高宽比偏差 **+0.59%**、旋钮外径 **18.0 vs 17.6 mm**、接缝高 **74.5 vs 73.3 mm**。交付物在用户本地 `Na建模/case-01-胶囊加湿器/`，不在本仓库。
+- **通用内核样例**（`templates/model.general.example.json`）：22 个对象全部闭合，bbox `[-92.998,-40.0,0.0]..[80.0,40.0,73.766]` mm，GLB 4.27 MB；覆盖 box 圆角、圆柱、圆台、球、椭球、圆环、圆角矩形拉伸+凹槽、三截面放样、插值圆管、布尔 cut/union/intersect + consume、fillet、linear/circular/mirror 阵列。
+- **边界分支覆盖**（`templates/model.coverage.example.json`）：13 个对象全部闭合，bbox `[-10,-25,-5]..[118,22,24.02]` mm；覆盖尖锥、竖面圆拉伸、定向拉伸（height+dir）、闭合放样、非满圈圆周阵列、平头/两点圆管、盒刀 `boolean_cut`、滚花网格镜像翻正。
+- **回归**：v0.2 脚本重跑 Case-01 `model.json`，5 个对象的名称/体积/bbox/面数与 v0.1 交付结果逐项一致；`nm_rhino_lib.py` 等 5 个 Python 脚本 `py_compile` 通过。
+
+## 版本记录
+
+- **v0.1**（`69fd917`）：回转体流水线（`revolve`/`boolean_cut`/`knurl_ring`/`dial_mark`）、读图→建模→出图→对比→对比板；Case-01 交付并通过 OpenCode 技能安装。
+- **v0.2**：通用几何内核（`primitive`/`extrude`/`loft`/`pipe`/`boolean`/`fillet`/`pattern`，`boolean_cut` 支持任意 primitive 刀具）；新增 `cookbook.md`、general/coverage 两个回归模板；三模板全过 + Case-01 回归一致。
 
 ## 许可
 

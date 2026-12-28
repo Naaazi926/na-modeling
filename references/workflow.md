@@ -52,9 +52,15 @@ M0 读图立据 ──► M1 参数与特征树(model.json) ──► M2 建模(
   - `r_flat = R - r_b`，`z_cap_base = H - Hd`；
   - 旋钮所在圆角面的法线：`knob_cphi = (r_b - knob_z)/r_b`，`knob_sphi = sqrt(1 - knob_cphi**2)`，`knob_r = r_flat + r_b*knob_sphi`；
   - 穹顶肩部与椭圆的交点：`t_shoulder`、`x = R*cos(...)`、`z = z_cap_base + Hd*sin(...)`。
-- 选特征类型（详见 `references/config-schema.md`）：
-  - 旋转体（壳体、盖、盘）→ `revolve`（段：`line` / `arc`+`bulge` / `interp` / `ellipse`；可选 `frame` 换局部轴）；
-  - 在曲面上开孔/开座 → `boolean_cut`（圆柱，沿局部法线）；
+- 选特征类型（字段详见 `references/config-schema.md`，选型/配方见 `references/cookbook.md`）：
+  - 回转件（壳体、盖、盘、旋钮）→ `revolve`（段：`line` / `arc`+`bulge` / `interp` / `ellipse`；可选 `frame` 换局部轴）；
+  - 方盒机身、圆柱、圆台、球/椭球、圆环 → `primitive`（盒带 `round_radius` 可整体圆角）；
+  - 圆角矩形面板、跑道形、任意 2D 轮廓板件 → `extrude`（`rounded_rect` / `circle` / `ellipse` 或通用段）；
+  - 瓶体/流线变截面外壳 → `loft`（多截面放样+封盖）；
+  - 把手、提手、线缆、圆管 → `pipe`（3D 轨道+半径）；
+  - 开孔/开座/开槽 → `boolean_cut`（圆柱或任意 primitive 刀具）或 `boolean`（`cut`/`union`/`intersect`，可 `consume`）；
+  - 盒体/异形件圆角 → `primitive.box.round_radius` / `extrude rounded_rect` 优先；少量边或非盒体用 `fillet`；
+  - 重复件/对称件 → `pattern`（`linear` / `circular` / `mirror`）；
   - 滚花圈 → `knurl_ring`（闭合四边形网格环，齿数/齿深/内径可调）；
   - 刻线/指示条 → `dial_mark`（定向薄盒）。
 - 给每个对象定 `layer`（渲染分区，带 hex）与 `material`（`M-01…` 命名，供 **Na渲染** 接手），
@@ -76,6 +82,7 @@ python scripts/nm_run.py --rhino "D:/Rhino 9/System/Rhino.exe" `
 - 看 `model_report.json`：`ok=true`、`problems=[]`、每个对象 `closed=true`、`volume_mm3>0`、bbox 在容差内。
   `closed=false` 多为轮廓首尾没接上或椭圆/样条端点不闭合；`bbox` 不符先查参数表达式的正负号/角度单位。
 - 失败先看 `work_dir/nm_model_log.txt` 末尾的 traceback。
+- 模板自带回归配置：`templates/model.example.json`（回转体 5 对象）、`templates/model.general.example.json`（22 对象，覆盖全部 v0.2 特征）、`templates/model.coverage.example.json`（13 对象，覆盖锥尖、竖面拉伸、定向拉伸、闭合放样、非满圈阵列、平头/两点圆管、盒刀、网格镜像等边界分支）。改脚本后三个模板都要跑通 `ok=true`，再跑旧案例 `model.json` 做回归（对象体积应完全一致）。
 
 ---
 

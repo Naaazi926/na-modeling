@@ -234,61 +234,75 @@ def pt3(r, z):
     return rg.Point3d(float(r), 0.0, float(z))
 
 
-def arc_from_bulge(p0, p1, bulge):
-    """2D points (r,z) + bulge -> Rhino Arc (3-point)."""
+def arc_from_bulge(p0, p1, bulge, pt=None):
+    """2D points (u,v) + bulge -> Rhino Arc (3-point). pt maps (u,v) -> 3D point."""
+    pt = pt or pt3
     dx = p1[0] - p0[0]
-    dz = p1[1] - p0[1]
-    L = math.sqrt(dx * dx + dz * dz)
+    dy = p1[1] - p0[1]
+    L = math.sqrt(dx * dx + dy * dy)
     if L < 1e-12:
         raise ValueError('zero-length arc segment')
-    mx = (p0[0] + p1[0]) * 0.5 - dz / L * bulge * L * 0.5
-    mz = (p0[1] + p1[1]) * 0.5 + dx / L * bulge * L * 0.5
-    return rg.Arc(pt3(p0[0], p0[1]), pt3(mx, mz), pt3(p1[0], p1[1]))
+    mx = (p0[0] + p1[0]) * 0.5 - dy / L * bulge * L * 0.5
+    my = (p0[1] + p1[1]) * 0.5 + dx / L * bulge * L * 0.5
+    return rg.Arc(pt(p0[0], p0[1]), pt(mx, my), pt(p1[0], p1[1]))
 
 
-def build_profile_curve(pdef, env, tol):
-    """Build a planar (r,z) profile -> curve in world XZ plane (y=0).
+def _xy_pt(u, v):
+    return rg.Point3d(float(u), float(v), 0.0)
 
-    pdef = {"start":[r,z], "segments":[
-        {"type":"line","to":[r,z]},
-        {"type":"arc","to":[r,z],"bulge":-0.4142},
-        {"type":"interp","pts":[[r,z],...]},
-        {"type":"ellipse","center":[r0,z0],"radii":[a,b],"t0":deg,"t1":deg,"n":24}
+
+def build_profile_curve(pdef, env, tol, pt=None):
+    """Build a closed 2D segment profile.
+
+    Default pt maps (r,z) -> world (r, 0, z) for revolve profiles.
+    Pass pt=_xy_pt to build a world-XY curve (used by extrude/loft planes).
+
+    pdef = {"start":[u,v], "segments":[
+        {"type":"line","to":[u,v]},
+        {"type":"arc","to":[u,v],"bulge":-0.4142},
+        {"type":"interp","pts":[[u,v],...]},
+        {"type":"ellipse","center":[u0,v0],"radii":[a,b],"t0":deg,"t1":deg,"n":24}
     ]}"""
+    pt = pt or pt3
     cur = env.vec(pdef['start'])
     segs = []
     for s in pdef.get('segments', []):
         typ = s.get('type', 'line')
         if typ == 'line':
             nxt = env.vec(s['to'])
-            c = rg.LineCurve(pt3(cur[0], cur[1]), pt3(nxt[0], nxt[1]))
+            c = rg.LineCurve(pt(cur[0], cur[1]), pt(nxt[0], nxt[1]))
+            cur = (nxt[0], nxt[1])
         elif typ == 'arc':
             nxt = env.vec(s['to'])
             b = float(env.num(s.get('bulge', 1.0)))
-            arc = arc_from_bulge(cur, nxt, b)
+            arc = arc_from_bulge(cur, nxt, b, pt=pt)
             c = rg.ArcCurve(arc)
+            cur = (nxt[0], nxt[1])
         elif typ == 'interp':
-            pts = [pt3(cur[0], cur[1])] + [pt3(*env.vec(q)) for q in s['pts']]
+            uv = [env.vec(q) for q in s['pts']]
+            if not uv:
+                raise ValueError('interp segment needs at least one point')
+            pts = [pt(cur[0], cur[1])] + [pt(q[0], q[1]) for q in uv]
             c = rg.NurbsCurve.Create(False, int(s.get('degree', 3)), pts)
+            cur = (uv[-1][0], uv[-1][1])
         elif typ in ('ellipse', 'ellipse_interp'):
             cen = env.vec(s['center'])
             rad = env.vec(s['radii'])
             t0 = math.radians(float(env.num(s['t0'])))
             t1 = math.radians(float(env.num(s['t1'])))
             n = int(s.get('n', 24))
-            pts = [pt3(cur[0], cur[1])]
+            pts = [pt(cur[0], cur[1])]
             for i in range(1, n + 1):
                 t = t0 + (t1 - t0) * float(i) / n
-                pts.append(pt3(cen[0] + rad[0] * math.cos(t), cen[1] + rad[1] * math.sin(t)))
+                pts.append(pt(cen[0] + rad[0] * math.cos(t), cen[1] + rad[1] * math.sin(t)))
             # cubic through the sampled ellipse points (smooth, no facet bands)
             c = rg.NurbsCurve.Create(False, int(s.get('degree', 3)), pts)
+            cur = (cen[0] + rad[0] * math.cos(t1), cen[1] + rad[1] * math.sin(t1))
         else:
             raise ValueError('unknown segment type: ' + str(typ))
         if c is None:
             raise RuntimeError('segment build failed: %r' % (s,))
         segs.append(c)
-        e = c.PointAtEnd
-        cur = (e.X, e.Z)
     if not segs:
         raise ValueError('profile has no segments')
     joined = rg.Curve.JoinCurves(segs, max(float(tol) * 2.0, 1e-4))
@@ -301,6 +315,114 @@ def build_profile_curve(pdef, env, tol):
     if not crv.IsClosed:
         raise RuntimeError('profile still not closed after MakeClosed')
     return crv
+
+
+# ---------------------------------------------------------------- planes / 2D shapes
+
+def plane_from_spec(spec, default_origin=(0, 0, 0), default_u=(1, 0, 0), default_v=(0, 1, 0)):
+    """{"origin":[..], "u":[..], "v":[..]} -> rg.Plane (u,v orthonormalized; normal = u x v)."""
+    spec = spec or {}
+    o = _v(spec.get('origin', default_origin))
+    u = _v(spec.get('u', default_u))
+    v = _v(spec.get('v', default_v))
+    if not u.Unitize():
+        raise ValueError('zero plane u axis')
+    if not v.Unitize():
+        raise ValueError('zero plane v axis')
+    w = rg.Vector3d.CrossProduct(u, v)
+    if not w.Unitize():
+        raise ValueError('plane u and v are parallel')
+    v2 = rg.Vector3d.CrossProduct(w, u)
+    if not v2.Unitize():
+        raise ValueError('plane v could not be orthonormalized')
+    return rg.Plane(rg.Point3d(o.X, o.Y, o.Z), u, v2)
+
+
+def env_plane_spec(spec, env):
+    """Evaluate origin/u/v of a plane spec (may contain params/expressions)."""
+    spec = spec or {}
+    out = {}
+    for k in ('origin', 'u', 'v'):
+        if spec.get(k) is not None:
+            out[k] = env.vec(spec[k])
+    return out
+
+
+def frame_plane(origin, axis=None, x_hint=None):
+    """Origin + local Z axis (+ optional local X hint) -> orthonormal rg.Plane."""
+    z = _unit(_v(axis if axis is not None else (0.0, 0.0, 1.0)))
+    hint = _v(x_hint) if x_hint is not None else rg.Vector3d(1, 0, 0)
+    if abs(_dot(hint, z)) > 0.95:
+        hint = rg.Vector3d(0, 1, 0)
+    x = hint - z * _dot(hint, z)
+    x = _unit(x)
+    y = rg.Vector3d.CrossProduct(z, x)
+    o = _v(origin)
+    return rg.Plane(rg.Point3d(o.X, o.Y, o.Z), x, y)
+
+
+def rounded_rect_pdef(width, height, radius, center=(0.0, 0.0)):
+    """Closed 2D rounded-rectangle profile in (u,v) coords for build_profile_curve."""
+    w = float(width)
+    h = float(height)
+    if w <= 0 or h <= 0:
+        raise ValueError('rounded_rect width/height must be > 0')
+    r = float(radius or 0.0)
+    cx = float(center[0])
+    cy = float(center[1])
+    x0 = cx - w * 0.5
+    x1 = cx + w * 0.5
+    y0 = cy - h * 0.5
+    y1 = cy + h * 0.5
+    if r <= 1e-9:
+        return {'start': [x0, y0], 'segments': [
+            {'type': 'line', 'to': [x1, y0]}, {'type': 'line', 'to': [x1, y1]},
+            {'type': 'line', 'to': [x0, y1]}, {'type': 'line', 'to': [x0, y0]}]}
+    rmax = min(w, h) * 0.5 - 1e-6
+    if r > rmax:
+        r = rmax
+    b = -0.41421356237309503
+    return {'start': [x0 + r, y0], 'segments': [
+        {'type': 'line', 'to': [x1 - r, y0]},
+        {'type': 'arc', 'to': [x1, y0 + r], 'bulge': b},
+        {'type': 'line', 'to': [x1, y1 - r]},
+        {'type': 'arc', 'to': [x1 - r, y1], 'bulge': b},
+        {'type': 'line', 'to': [x0 + r, y1]},
+        {'type': 'arc', 'to': [x0, y1 - r], 'bulge': b},
+        {'type': 'line', 'to': [x0, y0 + r]},
+        {'type': 'arc', 'to': [x0 + r, y0], 'bulge': b}]}
+
+
+def build_plane_curve(profile, env, tol, plane=None):
+    """Build a closed 3D curve on a plane.
+
+    plane: {"origin":[..], "u":[..], "v":[..]} (default world XY at z=0).
+    profile:
+      {"shape":"rounded_rect", "width":w, "height":h, "radius":r, "center":[u,v]}
+      {"shape":"circle", "radius":r, "center":[u,v]}
+      {"shape":"ellipse", "radii":[ru,rv], "center":[u,v]}
+      OR {"start":[u,v], "segments":[line/arc/interp/ellipse ...]} (same syntax as revolve)"""
+    pl = plane if isinstance(plane, rg.Plane) else plane_from_spec(plane or {})
+    shape = profile.get('shape')
+    if shape in ('circle', 'ellipse'):
+        cen = [float(env.num(x)) for x in profile.get('center', [0.0, 0.0])]
+        cpl = rg.Plane(pl.PointAt(cen[0], cen[1]), pl.XAxis, pl.YAxis)
+        if shape == 'circle':
+            return rg.Circle(cpl, float(env.num(profile['radius']))).ToNurbsCurve()
+        rad = [float(env.num(x)) for x in env.vec(profile['radii'])]
+        return rg.Ellipse(cpl, rad[0], rad[1]).ToNurbsCurve()
+    if shape == 'rounded_rect':
+        cen = [float(env.num(x)) for x in profile.get('center', [0.0, 0.0])]
+        pdef = rounded_rect_pdef(env.num(profile['width']), env.num(profile['height']),
+                                 env.num(profile.get('radius', 0.0)), cen)
+    else:
+        pdef = profile
+    crv2d = build_profile_curve(pdef, env, tol, pt=_xy_pt)
+    xf = rg.Transform.PlaneToPlane(rg.Plane.WorldXY, pl)
+    c = crv2d.DuplicateCurve()
+    if not c.Transform(xf):
+        raise RuntimeError('plane curve transform failed')
+    return c
 
 
 # ----------------------------------------------------------------------- breps
@@ -389,14 +511,253 @@ def boolean_difference(target, cutters, tol, log=None):
             log.append('  boolean exception: %s' % e)
     if not res:
         return None
-    # pick the largest solid
+    # pick the largest solid (abs: open lofts/caps may report negative volume before normalize)
     best = None
     best_v = -1.0
     for b in res:
-        v = brep_volume(b)
+        v = abs(brep_volume(b))
         if v > best_v:
             best, best_v = b, v
     return normalize_brep(best, tol, log)
+
+
+def _largest_solid(breps, tol, log=None):
+    if not breps:
+        return None
+    best = None
+    best_v = -1.0
+    for b in breps:
+        v = abs(brep_volume(b))
+        if v > best_v:
+            best, best_v = b, v
+    return normalize_brep(best, tol, log)
+
+
+def boolean_union(target, tools, tol, log=None):
+    try:
+        res = rg.Brep.CreateBooleanUnion([target] + list(tools), float(tol))
+    except Exception as e:
+        if log is not None:
+            log.append('  boolean_union exception: %s' % e)
+        return None
+    return _largest_solid(res, tol, log)
+
+
+def boolean_intersection(target, tools, tol, log=None):
+    try:
+        res = rg.Brep.CreateBooleanIntersection([target], list(tools), float(tol))
+    except Exception as e:
+        if log is not None:
+            log.append('  boolean_intersection exception: %s' % e)
+        return None
+    return _largest_solid(res, tol, log)
+
+
+# ------------------------------------------------------- general solid primitives
+
+def make_box(center, size, plane=None, round_radius=0.0, tol=0.01, log=None):
+    """Axis-aligned-in-frame box centered at `center` with full size [dx,dy,dz]."""
+    pl = plane if isinstance(plane, rg.Plane) else frame_plane(center, None, None)
+    dx, dy, dz = [float(x) for x in size]
+    if dx <= 0 or dy <= 0 or dz <= 0:
+        raise ValueError('box size must be > 0')
+    b = rg.Box(pl, rg.Interval(-dx * 0.5, dx * 0.5), rg.Interval(-dy * 0.5, dy * 0.5),
+               rg.Interval(-dz * 0.5, dz * 0.5)).ToBrep()
+    rr = float(round_radius or 0.0)
+    if rr > 1e-9:
+        b = fillet_brep_edges(b, 'all', rr, tol, log)
+    return normalize_brep(b, tol, log)
+
+
+def make_cone(origin, axis, r_bottom, r_top, height, tol=0.01, log=None):
+    """Cylinder / frustum / cone of revolution along `axis` starting at `origin`."""
+    rb = float(r_bottom)
+    rt = float(r_top)
+    h = float(height)
+    if h <= 0:
+        raise ValueError('cone/cylinder height must be > 0')
+    if rb <= 0:
+        raise ValueError('r_bottom must be > 0')
+    if abs(rb - rt) < 1e-9:
+        b = make_cylinder(origin, axis, rb, h)
+        return normalize_brep(b, tol, log)
+    eps = 1e-9
+    if rt <= eps:
+        pts = [pt3(0, 0), pt3(rb, 0), pt3(0, h), pt3(0, 0)]
+    else:
+        pts = [pt3(0, 0), pt3(rb, 0), pt3(rt, h), pt3(0, h), pt3(0, 0)]
+    crv = rg.PolylineCurve(pts)
+    ax = rg.Line(rg.Point3d(0, 0, 0), rg.Point3d(0, 0, 1))
+    b = revolve_profile(crv, ax, tol, log)
+    if b is None:
+        raise RuntimeError('cone/frustum revolution failed')
+    return transform_to_frame(b, origin, axis)
+
+
+def make_primitive(spec, env, tol, log=None):
+    """Build a solid primitive from a model.json spec (see config-schema.md).
+
+    shape: box | cylinder | cone/frustum | sphere | ellipsoid | torus
+    All numeric fields may be params/expressions (evaluated through `env`)."""
+    shape = spec.get('shape')
+    if shape == 'box':
+        center = env.vec(spec.get('center', [0.0, 0.0, 0.0]))
+        size = env.vec(spec['size'])
+        pl = frame_plane(center, spec.get('axis'), spec.get('x_hint'))
+        return make_box(center, size, plane=pl, round_radius=env.num(spec.get('round_radius', 0.0)),
+                        tol=tol, log=log)
+    if shape in ('cylinder', 'cone', 'frustum'):
+        origin = env.vec(spec.get('origin', [0.0, 0.0, 0.0]))
+        axis = env.vec(spec.get('axis', [0.0, 0.0, 1.0]))
+        h = env.num(spec['height'])
+        if shape == 'cylinder':
+            rb = rt = env.num(spec['radius'])
+        else:
+            rb = env.num(spec['r_bottom'])
+            rt = env.num(spec.get('r_top', 0.0))
+        return make_cone(origin, axis, rb, rt, h, tol=tol, log=log)
+    if shape == 'sphere':
+        center = env.vec(spec.get('center', [0.0, 0.0, 0.0]))
+        r = env.num(spec['radius'])
+        b = rg.Sphere(rg.Point3d(center[0], center[1], center[2]), float(r)).ToBrep()
+        return normalize_brep(b, tol, log)
+    if shape == 'ellipsoid':
+        center = env.vec(spec.get('center', [0.0, 0.0, 0.0]))
+        rad = env.vec(spec['radii'])
+        s = rg.Sphere(rg.Point3d.Origin, 1.0).ToNurbsSurface().ToBrep()
+        xf = rg.Transform.Scale(rg.Plane.WorldXY, float(rad[0]), float(rad[1]), float(rad[2]))
+        if not s.Transform(xf):
+            raise RuntimeError('ellipsoid scale failed')
+        pl = frame_plane(center, spec.get('axis'), spec.get('x_hint'))
+        if not s.Transform(rg.Transform.PlaneToPlane(rg.Plane.WorldXY, pl)):
+            raise RuntimeError('ellipsoid frame transform failed')
+        return normalize_brep(s, tol, log)
+    if shape == 'torus':
+        center = env.vec(spec.get('center', [0.0, 0.0, 0.0]))
+        pl = frame_plane(center, spec.get('axis'), spec.get('x_hint'))
+        major = env.num(spec.get('major_radius', spec.get('radius')))
+        minor = env.num(spec['minor_radius'])
+        b = rg.Torus(pl, float(major), float(minor)).ToBrep()
+        return normalize_brep(b, tol, log)
+    raise ValueError('unsupported primitive shape: %s' % shape)
+
+
+def extrude_profile_plane(profile, env, tol, plane=None, vector=None, log=None):
+    """Extrude a closed 2D profile on a plane along `vector` -> capped solid brep."""
+    crv = build_plane_curve(profile, env, tol, plane)
+    vec = _v(vector)
+    if vec.Length < 1e-9:
+        raise ValueError('extrude vector is zero')
+    srf = rg.Surface.CreateExtrusion(crv, vec)
+    if srf is None:
+        raise RuntimeError('Surface.CreateExtrusion failed')
+    b = srf.ToBrep()
+    if b is None:
+        raise RuntimeError('extrusion did not produce a brep')
+    return normalize_brep(b, tol, log)
+
+
+def loft_sections(sections, env, tol, closed=False, loft_type='normal', log=None):
+    """Loft through closed 2D section curves -> solid brep (capped)."""
+    curves = []
+    for sec in sections:
+        pl = sec.get('plane') if isinstance(sec, dict) else None
+        if pl is None and isinstance(sec, dict):
+            pl = {'origin': sec.get('origin', [0, 0, 0]), 'u': sec.get('u', [1, 0, 0]),
+                  'v': sec.get('v', [0, 1, 0])}
+        curves.append(build_plane_curve(sec['profile'], env, tol, pl))
+    if len(curves) < 2:
+        raise ValueError('loft needs at least 2 sections')
+    lt_name = str(loft_type or 'normal').lower()
+    lt = {'normal': rg.LoftType.Normal, 'loose': rg.LoftType.Loose, 'tight': rg.LoftType.Tight,
+          'straight': rg.LoftType.Straight}.get(lt_name)
+    if lt is None:
+        raise ValueError('unknown loft_type: %s' % loft_type)
+    bs = rg.Brep.CreateFromLoft(curves, rg.Point3d.Unset, rg.Point3d.Unset, lt, bool(closed))
+    if not bs:
+        raise RuntimeError('Brep.CreateFromLoft returned no breps')
+    return _largest_solid(bs, tol, log)
+
+
+def pipe_brep(points, radius, tol=0.01, interp=True, cap='round', log=None):
+    """Round tube along 3D points. interp=True -> smooth cubic rail, else polyline."""
+    pts = [_pt(p) for p in points]
+    if len(pts) < 2:
+        raise ValueError('pipe needs at least 2 rail points')
+    if interp and len(pts) >= 3:
+        rail = rg.Curve.CreateInterpolatedCurve(pts, 3)
+    else:
+        rail = rg.PolylineCurve(pts)
+    if rail is None:
+        raise RuntimeError('could not build pipe rail curve')
+    cm = {'round': rg.PipeCapMode.Round, 'flat': rg.PipeCapMode.Flat,
+          'none': getattr(rg.PipeCapMode, 'None')}.get(str(cap))
+    if cm is None:
+        raise ValueError('unknown pipe cap mode: %s' % cap)
+    bs = rg.Brep.CreatePipe(rail, float(radius), False, cm, True, float(tol), math.radians(1.0))
+    if not bs:
+        raise RuntimeError('Brep.CreatePipe returned no breps')
+    return _largest_solid(bs, tol, log)
+
+
+def fillet_brep_edges(brep, edges, radius, tol, log=None):
+    """Fillet selected edges (edges='all' or [indices]) with a constant radius."""
+    if brep is None:
+        raise RuntimeError('fillet target is missing')
+    if isinstance(edges, basestring if _is_py2() else str) or edges == 'all' or edges is None:
+        idx = list(range(brep.Edges.Count))
+    else:
+        idx = [int(e) for e in edges]
+    if not idx:
+        return brep
+    arr = System.Array[System.Int32](idx)
+    rad = System.Array[System.Double]([float(radius)] * len(idx))
+    res = None
+    try:
+        res = rg.Brep.CreateFilletEdges(brep, arr, rad, rad, rg.BlendType.Fillet, rg.RailType.RollingBall, float(tol))
+    except Exception as e:
+        if log is not None:
+            log.append('  fillet exception: %s' % e)
+    if not res:
+        raise RuntimeError('fillet failed (radius %.3f on %d edges)' % (float(radius), len(idx)))
+    out = _largest_solid(res, tol, log)
+    if out is None or not out.IsSolid or brep_volume(out) <= 0:
+        raise RuntimeError('fillet produced a non-solid result (radius %.3f on %d edges)' % (float(radius), len(idx)))
+    # guard against Rhino's rolling-ball fillet glitches (occasionally returns exploded/corrupt bbox)
+    ob0, ob1 = brep_bbox(brep)
+    nb0, nb1 = brep_bbox(out)
+    for k in range(3):
+        if abs(nb0[k] - ob0[k]) > 1.0 or abs(nb1[k] - ob1[k]) > 1.0:
+            raise RuntimeError('fillet changed bbox unexpectedly (radius %.3f on %d edges): %s..%s -> %s..%s' % (
+                float(radius), len(idx), [round(x, 2) for x in ob0], [round(x, 2) for x in ob1],
+                [round(x, 2) for x in nb0], [round(x, 2) for x in nb1]))
+    return out
+
+
+def transform_copy(geom, xf):
+    g = geom.Duplicate()
+    if not g.Transform(xf):
+        raise RuntimeError('geometry transform failed')
+    return g
+
+
+def ensure_outward(geom, log=None):
+    """Flip mirrored/left-handed copies back to outward orientation (positive volume)."""
+    if isinstance(geom, rg.Mesh):
+        if mesh_signed_volume(geom) < 0:
+            geom.Flip(True, True, True)
+            geom.Normals.ComputeNormals()
+            if log is not None:
+                log.append('  mesh copy flipped to outward orientation')
+    else:
+        try:
+            if brep_volume(geom) < 0:
+                geom.Flip()
+                if log is not None:
+                    log.append('  brep copy flipped to outward orientation')
+        except Exception:
+            pass
+    return geom
 
 
 # ----------------------------------------------------------------------- meshes
@@ -443,10 +804,6 @@ def _pt(p):
     if isinstance(p, rg.Point3d):
         return rg.Point3d(p)
     return rg.Point3d(float(p[0]), float(p[1]), float(p[2]))
-
-
-def _dot(a, b):
-    return a.X * b.X + a.Y * b.Y + a.Z * b.Z
 
 
 def mesh_signed_volume(m):

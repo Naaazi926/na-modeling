@@ -1,0 +1,283 @@
+{
+  "_comment": "Na建模 template: general geometry kernel demo. Exercises primitive (box w/ round_radius, cylinder, cone, sphere, ellipsoid, torus), extrude (rounded_rect + vector), loft, pipe, boolean cut/union/intersect, fillet, pattern linear/circular/mirror, consume. Units mm, Z up, front = -Y. Built result: 22 closed objects. Copy to model.json and adapt.",
+  "work_dir": "C:/nm_work/general",
+  "out_3dm": "model_out.3dm",
+  "export_glb": true,
+  "glb_name": "model.glb",
+  "tolerance": 0.01,
+  "params": {
+    "base_w": 160.0,
+    "base_d": 80.0,
+    "base_h": 10.0,
+    "body_w": 76.0,
+    "body_d": 56.0,
+    "body_h": 44.0,
+    "body_x": -36.0,
+    "body_z": "base_h + body_h"
+  },
+  "layers": [
+    { "name": "01 Shell", "hex": "#E3E6EA" },
+    { "name": "02 Dark", "hex": "#30343B" },
+    { "name": "03 Accent", "hex": "#D9A441" },
+    { "name": "04 Display", "hex": "#6FA8DC" },
+    { "name": "05 Soft", "hex": "#C9B8A8" }
+  ],
+  "materials": {
+    "M-01": { "name": "M-01 Shell White", "hex": "#ECEEF1", "roughness": 0.42, "metallic": 0.0 },
+    "M-02": { "name": "M-02 Dark Rubber", "hex": "#2C3037", "roughness": 0.75, "metallic": 0.0 },
+    "M-03": { "name": "M-03 Brass", "hex": "#D6A548", "roughness": 0.28, "metallic": 1.0 },
+    "M-04": { "name": "M-04 Display Glass", "hex": "#3D6E9E", "roughness": 0.12, "metallic": 0.0 },
+    "M-05": { "name": "M-05 Soft Clay", "hex": "#CDBBA9", "roughness": 0.8, "metallic": 0.0 }
+  },
+  "features": [
+    {
+      "type": "primitive",
+      "name": "Base_Box",
+      "layer": "01 Shell",
+      "material": "M-01",
+      "_note": "rounded box: primitive box + round_radius (fillets all edges)",
+      "shape": "box",
+      "center": [0.0, 0.0, "base_h / 2"],
+      "size": ["base_w", "base_d", "base_h"],
+      "round_radius": 2.5
+    },
+    {
+      "type": "extrude",
+      "name": "Body_Shell",
+      "layer": "01 Shell",
+      "material": "M-01",
+      "_note": "rounded-rectangle profile extruded +Z from the base top",
+      "plane": { "origin": [0.0, 0.0, "base_h"], "u": [1, 0, 0], "v": [0, 1, 0] },
+      "profile": { "shape": "rounded_rect", "width": "body_w", "height": "body_d", "radius": 8.0, "center": ["body_x", 0.0] },
+      "vector": [0.0, 0.0, "body_h"]
+    },
+    {
+      "type": "boolean",
+      "op": "cut",
+      "target": "Body_Shell",
+      "_note": "front display pocket: box primitive cuts a 5 mm deep recess (front face y=-28 -> pocket back y=-25)",
+      "tools": [
+        { "shape": "box", "center": [-50.0, -29.0, 36.0], "size": [40.0, 8.0, 22.0] }
+      ]
+    },
+    {
+      "type": "primitive",
+      "name": "Display_Plate",
+      "layer": "04 Display",
+      "material": "M-04",
+      "_note": "recessed rounded box plate sitting in the pocket",
+      "shape": "box",
+      "center": [-50.0, -26.5, 36.0],
+      "size": [36.0, 3.0, 18.0],
+      "round_radius": 0.5
+    },
+    {
+      "type": "primitive",
+      "name": "Knob_A",
+      "layer": "02 Dark",
+      "material": "M-02",
+      "_note": "cylinder along -Y (front face), patterned 3x along +X",
+      "shape": "cylinder",
+      "origin": [-22.0, -28.0, 30.0],
+      "axis": [0.0, -1.0, 0.0],
+      "radius": 2.6,
+      "height": 5.0
+    },
+    {
+      "type": "pattern",
+      "source": "Knob_A",
+      "mode": "linear",
+      "axis": [1, 0, 0],
+      "step": 6.0,
+      "count": 3,
+      "name_pattern": "Knob_A_%02d"
+    },
+    {
+      "type": "primitive",
+      "name": "Top_Button",
+      "layer": "03 Accent",
+      "material": "M-03",
+      "_note": "frustum (cone with r_top > 0) on the body top",
+      "shape": "cone",
+      "origin": [-36.0, 0.0, "body_z"],
+      "axis": [0, 0, 1],
+      "r_bottom": 10.0,
+      "r_top": 6.0,
+      "height": 8.0
+    },
+    {
+      "type": "primitive",
+      "name": "Speaker_Ellipsoid",
+      "layer": "05 Soft",
+      "material": "M-05",
+      "_note": "ellipsoid sitting on the base (z = 28 - 18 = 10)",
+      "shape": "ellipsoid",
+      "center": [38.0, 8.0, 28.0],
+      "radii": [20.0, 16.0, 18.0]
+    },
+    {
+      "type": "loft",
+      "name": "Loft_Vase",
+      "layer": "05 Soft",
+      "material": "M-05",
+      "_note": "loft through 3 circular sections, capped",
+      "sections": [
+        { "plane": { "origin": [40.0, -22.0, "base_h"], "u": [1, 0, 0], "v": [0, 1, 0] },
+          "profile": { "shape": "circle", "radius": 8.0 } },
+        { "plane": { "origin": [40.0, -22.0, 30.0], "u": [1, 0, 0], "v": [0, 1, 0] },
+          "profile": { "shape": "circle", "radius": 10.0 } },
+        { "plane": { "origin": [40.0, -22.0, 52.0], "u": [1, 0, 0], "v": [0, 1, 0] },
+          "profile": { "shape": "circle", "radius": 6.0 } }
+      ]
+    },
+    {
+      "type": "primitive",
+      "name": "Neck_Ring",
+      "layer": "03 Accent",
+      "material": "M-03",
+      "shape": "torus",
+      "center": [40.0, -22.0, 52.0],
+      "axis": [0, 0, 1],
+      "major_radius": 6.2,
+      "minor_radius": 1.2
+    },
+    {
+      "type": "pipe",
+      "name": "Handle_Pipe",
+      "layer": "02 Dark",
+      "material": "M-02",
+      "_note": "round tube along interpolated 3D rail (smooth, round caps)",
+      "rail": [
+        [-72.0, 0.0, 44.0], [-84.0, 0.0, 45.0], [-90.0, 0.0, 56.0],
+        [-84.0, 0.0, 68.0], [-72.0, 0.0, 70.0], [-62.0, 0.0, 62.0], [-64.0, 0.0, 56.0]
+      ],
+      "radius": 3.0,
+      "interp": true,
+      "cap": "round"
+    },
+    {
+      "type": "primitive",
+      "name": "Union_A",
+      "layer": "01 Shell",
+      "material": "M-01",
+      "shape": "box",
+      "center": [8.0, 28.0, 13.0],
+      "size": [14.0, 10.0, 14.0],
+      "round_radius": 2.0
+    },
+    {
+      "type": "primitive",
+      "name": "Union_B",
+      "layer": "01 Shell",
+      "material": "M-01",
+      "_note": "helper cylinder, consumed by the union below",
+      "shape": "cylinder",
+      "origin": [8.0, 28.0, 10.0],
+      "axis": [0, 0, 1],
+      "radius": 4.5,
+      "height": 12.0
+    },
+    {
+      "type": "boolean",
+      "op": "union",
+      "target": "Union_A",
+      "tools": [{ "ref": "Union_B" }],
+      "consume": true
+    },
+    {
+      "type": "primitive",
+      "name": "Lens_A",
+      "layer": "04 Display",
+      "material": "M-04",
+      "shape": "ellipsoid",
+      "center": [8.0, -20.0, 24.0],
+      "radii": [14.0, 12.0, 12.0]
+    },
+    {
+      "type": "primitive",
+      "name": "Lens_B",
+      "layer": "04 Display",
+      "material": "M-04",
+      "_note": "rounded box, consumed by the intersection below",
+      "shape": "box",
+      "center": [8.0, -20.0, 24.0],
+      "size": [16.0, 26.0, 22.0],
+      "round_radius": 2.0
+    },
+    {
+      "type": "boolean",
+      "op": "intersect",
+      "target": "Lens_A",
+      "tools": [{ "ref": "Lens_B" }],
+      "consume": true
+    },
+    {
+      "type": "primitive",
+      "name": "Charm_Box",
+      "layer": "03 Accent",
+      "material": "M-03",
+      "_note": "sharp box + separate fillet feature (all edges r=2)",
+      "shape": "box",
+      "center": [8.0, 34.0, 15.0],
+      "size": [10.0, 10.0, 10.0]
+    },
+    {
+      "type": "fillet",
+      "target": "Charm_Box",
+      "radius": 2.0,
+      "edges": "all"
+    },
+    {
+      "type": "pattern",
+      "source": "Charm_Box",
+      "mode": "mirror",
+      "plane_origin": [0, 0, 0],
+      "plane_normal": [1, 0, 0],
+      "copy_name": "Charm_Box_Mirror"
+    },
+    {
+      "type": "primitive",
+      "name": "Foot_Sphere",
+      "layer": "02 Dark",
+      "material": "M-02",
+      "shape": "sphere",
+      "center": [-64.0, 35.0, 13.0],
+      "radius": 3.0
+    },
+    {
+      "type": "primitive",
+      "name": "Bolt_A",
+      "layer": "03 Accent",
+      "material": "M-03",
+      "_note": "small disc, circular-patterned 6x around the vase on the base top",
+      "shape": "cylinder",
+      "origin": [52.0, -22.0, "base_h"],
+      "axis": [0, 0, 1],
+      "radius": 1.5,
+      "height": 2.0
+    },
+    {
+      "type": "pattern",
+      "source": "Bolt_A",
+      "mode": "circular",
+      "center": [40.0, -22.0, "base_h"],
+      "axis": [0, 0, 1],
+      "count": 6,
+      "angle_deg": 360.0,
+      "name_pattern": "Bolt_A_%02d"
+    }
+  ],
+  "expected": {
+    "objects": [
+      "Base_Box", "Body_Shell", "Display_Plate",
+      "Knob_A", "Knob_A_02", "Knob_A_03",
+      "Top_Button", "Speaker_Ellipsoid", "Loft_Vase", "Neck_Ring", "Handle_Pipe",
+      "Union_A", "Lens_A",
+      "Charm_Box", "Charm_Box_Mirror", "Foot_Sphere",
+      "Bolt_A", "Bolt_A_02", "Bolt_A_03", "Bolt_A_04", "Bolt_A_05", "Bolt_A_06"
+    ],
+    "bbox_min": [-93.5, -40.5, -0.5],
+    "bbox_max": [80.5, 40.5, 74.5],
+    "bbox_tol": 1.0
+  }
+}
